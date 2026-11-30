@@ -14,7 +14,6 @@ class TenantOrderListColumns
         'street'         => 'Улица',
         'comment'        => 'Комментарий',
         'source'         => 'Источник',
-        'goods'          => 'Наименование товара',
         'quantities'     => 'Количество, шт',
         'prices'         => 'Цена',
         'order_total'    => 'Сумма',
@@ -47,6 +46,8 @@ class TenantOrderListColumns
             ->where('tenant_id', $tenantId)
             ->orderBy('position')
             ->pluck('field')
+            ->filter(fn ($field) => in_array($field, self::whitelist(), true))
+            ->values()
             ->all();
     }
 

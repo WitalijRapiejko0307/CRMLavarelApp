@@ -970,6 +970,7 @@ const ORDER_LIST_COLUMN_LABELS = {
     street: 'Улица',
     comment: 'Комментарий',
     source: 'Источник',
+    quantities: 'Количество, шт',
     prices: 'Цена',
     order_total: 'Сумма',
     upsell: 'Upsell',
@@ -994,9 +995,22 @@ function formatOrderTotal(value) {
     return n.toFixed(2)
 }
 
+function orderItemsTooltip(row) {
+    return (row.goods ?? []).map((_, i) => `${goodLabel(row, i)} × ${row.quantities?.[i] ?? 1}`).join('\n')
+}
+
 function orderListColumnCell(field, row) {
     const muted = 'text-gray-600 dark:text-gray-400'
     switch (field) {
+        case 'quantities': {
+            // Total pieces; the per-item breakdown is in the tooltip.
+            const n = row.goods?.length ?? 0
+            if (!n) return h('span', { class: 'text-gray-400 dark:text-gray-500' }, '—')
+            const qtys = row.goods.map((_, i) => Number(row.quantities?.[i] ?? 1) || 1)
+            const total = qtys.reduce((a, b) => a + b, 0)
+            return h('span', { class: muted + ' text-xs whitespace-nowrap', title: orderItemsTooltip(row) },
+                n > 1 ? `${total} шт (${qtys.join('+')})` : `${total} шт`)
+        }
         case 'prices':
             return h('span', { class: muted + ' text-xs whitespace-nowrap' }, formatPricesShort(row.prices))
         case 'order_total':
@@ -1010,8 +1024,6 @@ function orderListColumnCell(field, row) {
             return h('span', { class: 'text-gray-400 dark:text-gray-500' }, '—')
         case 'comment':
         case 'upsell':
-    goods: 'Наименование товара',
-    quantities: 'Количество, шт',
         case 'cross_sell':
         case 'source':
         case 'street':
@@ -1030,35 +1042,17 @@ function appendTenantOrderListColumns(cols) {
 
     const seen = new Set(BASE_ORDER_LIST_FIELDS)
     for (const field of props.orderListColumns) {
+        // quantities sits right after the default "Товары" column (see columns)
+        if (field === 'quantities') continue
         if (seen.has(field)) continue
         seen.add(field)
         const label = ORDER_LIST_COLUMN_LABELS[field] ?? field
         cols.push(columnHelper.display({
             id: `tenant_col_${field}`,
             header: label,
-function orderItemsTooltip(row) {
-    return (row.goods ?? []).map((_, i) => `${goodLabel(row, i)} × ${row.quantities?.[i] ?? 1}`).join('\n')
-}
-
             cell: info => orderListColumnCell(field, info.row.original),
         }))
     }
-        case 'goods': {
-            // One compact line: first item (+N more); the full list is in the tooltip.
-            const n = row.goods?.length ?? 0
-            if (!n) return h('span', { class: 'text-gray-400 dark:text-gray-500' }, '—')
-            return h('span', { class: muted + ' text-xs truncate max-w-[14rem] block', title: orderItemsTooltip(row) },
-                n > 1 ? `${goodLabel(row, 0)} +${n - 1}` : goodLabel(row, 0))
-        }
-        case 'quantities': {
-            // Total pieces; the per-item breakdown is in the tooltip.
-            const n = row.goods?.length ?? 0
-            if (!n) return h('span', { class: 'text-gray-400 dark:text-gray-500' }, '—')
-            const qtys = row.goods.map((_, i) => Number(row.quantities?.[i] ?? 1) || 1)
-            const total = qtys.reduce((a, b) => a + b, 0)
-            return h('span', { class: muted + ' text-xs whitespace-nowrap', title: orderItemsTooltip(row) },
-                n > 1 ? `${total} шт (${qtys.join('+')})` : `${total} шт`)
-        }
 }
 
 const columns = computed(() => {
@@ -1145,7 +1139,10 @@ const columns = computed(() => {
             header: 'Товары',
             cell: info => {
                 const row = info.row.original
-                return h('span', { class: 'text-gray-700 dark:text-gray-300 truncate max-w-xs block' },
+                return h('span', {
+                    class: 'text-gray-700 dark:text-gray-300 truncate max-w-xs block',
+                    title: orderItemsTooltip(row),
+                },
                     formatGoods(row.goods, row.quantities, row)
                 )
             },
@@ -1218,6 +1215,22 @@ const columns = computed(() => {
 
     appendTenantOrderListColumns(cols)
 
+    if (!props.isCallCenter && props.orderListColumns?.includes('quantities')) {
+        const goodsIdx = cols.findIndex(c => c.id === 'goods')
+        cols.splice(goodsIdx + 1, 0, columnHelper.display({
+            id: 'tenant_col_quantities',
+            header: ORDER_LIST_COLUMN_LABELS.quantities,
+            cell: info => orderListColumnCell('quantities', info.row.original),
+        }))
+    }
+
+    cols.push(
+        columnHelper.accessor('id', {
+            header: sortableHeader('#', 'id'),
+            cell:   info => h('span', { class: 'text-gray-400 dark:text-gray-500 font-mono text-xs' }, '#' + info.getValue()),
+        }),
+    )
+
     cols.push(columnHelper.display({
         id: 'actions',
         header: '',
@@ -1258,13 +1271,6 @@ const table = useVueTable({
     get data() { return props.orders.data },
     get columns() { return columns.value },
     getCoreRowModel: getCoreRowModel(),
-    cols.push(
-        columnHelper.accessor('id', {
-            header: sortableHeader('#', 'id'),
-            cell:   info => h('span', { class: 'text-gray-400 dark:text-gray-500 font-mono text-xs' }, '#' + info.getValue()),
-        }),
-    )
-
     manualPagination: true,
     pageCount: props.orders.last_page ?? 1,
 })
