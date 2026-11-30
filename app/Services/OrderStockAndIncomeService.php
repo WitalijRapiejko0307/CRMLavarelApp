@@ -337,7 +337,7 @@ class OrderStockAndIncomeService
                 continue;
             }
 
-            $variation = $this->variations()->resolveForStock($product, $order->variationAt((int) $index));
+            $variation = $this->variations()->resolveForStock($product, $order->variationAt((int) $index), $sign < 0);
 
             if ($variation) {
                 $variation->sold_count  = max(0, $variation->sold_count + ($sign * $qty));

@@ -439,13 +439,16 @@
                         v-for="v in (variationsProduct?.variations ?? [])"
                         :key="v.id"
                         class="flex flex-wrap items-center gap-2 border-b border-gray-100 dark:border-gray-700 pb-2"
+                        :class="v.archived_at ? 'opacity-60' : ''"
                     >
                         <span class="w-8 text-sm text-gray-500">№{{ v.number }}</span>
                         <input v-model="variationNames[v.id]" class="input flex-1 min-w-[8rem] py-1" placeholder="Название" @change="saveVariationName(v)" />
                         <span class="text-sm w-16 text-right" :class="v.stock < 10 ? 'text-red-600 font-semibold' : ''">{{ v.stock }} шт</span>
                         <input v-model.number="variationDeltas[v.id]" type="number" class="input w-20 py-1" placeholder="+/−" />
                         <button class="btn-secondary btn-xs" :disabled="!variationDeltas[v.id]" @click="applyVariationDelta(v)">Применить</button>
-                        <button v-if="v.number !== 1" class="text-red-500 text-sm" title="Удалить вариацию" @click="deleteVariation(v)">✕</button>
+                        <span v-if="v.archived_at" class="text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-500">архив</span>
+                        <button v-if="v.archived_at" class="btn-secondary btn-xs" @click="restoreVariation(v)">Вернуть</button>
+                        <button v-else-if="v.number !== 1" class="text-red-500 text-sm" title="Удалить / в архив" @click="deleteVariation(v)">✕</button>
                     </div>
                 </div>
 
@@ -802,8 +805,12 @@ async function applyVariationDelta(v) {
     await variationRequest(`/products/${variationsProductId.value}/variations/${v.id}`, 'PUT', { stock_delta: delta })
 }
 
+async function restoreVariation(v) {
+    await variationRequest(`/products/${variationsProductId.value}/variations/${v.id}`, 'PUT', { archived: false })
+}
+
 async function deleteVariation(v) {
-    if (!confirm(`Удалить вариацию №${v.number}?`)) return
+    if (!confirm(`Убрать вариацию №${v.number}? Если она использовалась в заявках, она уйдёт в архив (остатки и продажи сохранятся).`)) return
     await variationRequest(`/products/${variationsProductId.value}/variations/${v.id}`, 'DELETE')
 }
 

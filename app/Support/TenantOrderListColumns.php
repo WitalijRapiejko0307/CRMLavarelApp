@@ -14,6 +14,8 @@ class TenantOrderListColumns
         'street'         => 'Улица',
         'comment'        => 'Комментарий',
         'source'         => 'Источник',
+        'goods'          => 'Наименование товара',
+        'quantities'     => 'Количество, шт',
         'prices'         => 'Цена',
         'order_total'    => 'Сумма',
         'upsell'         => 'Upsell',

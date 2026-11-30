@@ -1010,6 +1010,8 @@ function orderListColumnCell(field, row) {
             return h('span', { class: 'text-gray-400 dark:text-gray-500' }, '—')
         case 'comment':
         case 'upsell':
+    goods: 'Наименование товара',
+    quantities: 'Количество, шт',
         case 'cross_sell':
         case 'source':
         case 'street':
@@ -1034,9 +1036,29 @@ function appendTenantOrderListColumns(cols) {
         cols.push(columnHelper.display({
             id: `tenant_col_${field}`,
             header: label,
+function orderItemsTooltip(row) {
+    return (row.goods ?? []).map((_, i) => `${goodLabel(row, i)} × ${row.quantities?.[i] ?? 1}`).join('\n')
+}
+
             cell: info => orderListColumnCell(field, info.row.original),
         }))
     }
+        case 'goods': {
+            // One compact line: first item (+N more); the full list is in the tooltip.
+            const n = row.goods?.length ?? 0
+            if (!n) return h('span', { class: 'text-gray-400 dark:text-gray-500' }, '—')
+            return h('span', { class: muted + ' text-xs truncate max-w-[14rem] block', title: orderItemsTooltip(row) },
+                n > 1 ? `${goodLabel(row, 0)} +${n - 1}` : goodLabel(row, 0))
+        }
+        case 'quantities': {
+            // Total pieces; the per-item breakdown is in the tooltip.
+            const n = row.goods?.length ?? 0
+            if (!n) return h('span', { class: 'text-gray-400 dark:text-gray-500' }, '—')
+            const qtys = row.goods.map((_, i) => Number(row.quantities?.[i] ?? 1) || 1)
+            const total = qtys.reduce((a, b) => a + b, 0)
+            return h('span', { class: muted + ' text-xs whitespace-nowrap', title: orderItemsTooltip(row) },
+                n > 1 ? `${total} шт (${qtys.join('+')})` : `${total} шт`)
+        }
 }
 
 const columns = computed(() => {
@@ -1066,10 +1088,6 @@ const columns = computed(() => {
                 onClick: (e) => e.stopPropagation(),
                 onChange: () => toggleSelect(info.row.original.id),
             }),
-        }),
-        columnHelper.accessor('id', {
-            header: sortableHeader('#', 'id'),
-            cell:   info => h('span', { class: 'text-gray-400 dark:text-gray-500 font-mono text-xs' }, '#' + info.getValue()),
         }),
     ]
 
@@ -1240,6 +1258,13 @@ const table = useVueTable({
     get data() { return props.orders.data },
     get columns() { return columns.value },
     getCoreRowModel: getCoreRowModel(),
+    cols.push(
+        columnHelper.accessor('id', {
+            header: sortableHeader('#', 'id'),
+            cell:   info => h('span', { class: 'text-gray-400 dark:text-gray-500 font-mono text-xs' }, '#' + info.getValue()),
+        }),
+    )
+
     manualPagination: true,
     pageCount: props.orders.last_page ?? 1,
 })

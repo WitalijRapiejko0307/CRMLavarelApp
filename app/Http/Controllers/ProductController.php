@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Order;
 use App\Models\OrderStockMovement;
 use App\Models\Product;
 use App\Models\ProductVariation;
@@ -219,10 +220,19 @@ class ProductController extends Controller
         $data = $request->validate([
             'name'        => ['sometimes', 'string', 'max:255'],
             'stock_delta' => ['sometimes', 'integer'],
+            'archived'    => ['sometimes', 'boolean'],
         ]);
+
+        if (array_key_exists('archived', $data) && $data['archived'] && $variation->number === 1) {
+            return response()->json(['success' => false, 'message' => 'Вариацию 1 архивировать нельзя'], 422);
+        }
 
         DB::transaction(function () use ($product, $variation, $data) {
             $variation = ProductVariation::lockForUpdate()->findOrFail($variation->id);
+
+            if (array_key_exists('archived', $data)) {
+                $variation->archived_at = $data['archived'] ? now() : null;
+            }
 
             if (isset($data['name'])) {
                 $variation->name = trim($data['name']);
@@ -240,28 +250,45 @@ class ProductController extends Controller
 
     /**
      * DELETE /products/{product}/variations/{variation}
-     * Only a variation with no stock, no sales and no stock movements, and never variation 1.
+     * Never variation 1, and not while it has stock. A variation that was used (sales, stock
+     * movements or orders) is ARCHIVED, not deleted: its stock/sales/movements stay with it and it
+     * keeps counting in the product totals. An unused variation is deleted for real.
      */
     public function destroyVariation(Product $product, ProductVariation $variation): JsonResponse
     {
         abort_if($variation->product_id !== $product->id, 404);
 
-        $used = $variation->stock > 0
-            || $variation->sold_count > 0
-            || OrderStockMovement::withoutGlobalScopes()->where('variation_id', $variation->id)->exists();
+        if ($variation->number === 1) {
+            return response()->json(['success' => false, 'message' => 'Вариацию 1 удалить нельзя'], 422);
+        }
 
-        if ($variation->number === 1 || $used) {
+        if ($variation->stock > 0) {
             return response()->json([
                 'success' => false,
-                'message' => $variation->number === 1
-                    ? 'Вариацию 1 удалить нельзя'
-                    : 'Нельзя удалить вариацию с остатком, продажами или движениями',
+                'message' => 'Нельзя удалить или архивировать вариацию с остатком. Сначала спишите остаток.',
             ], 422);
         }
 
-        $variation->delete();
+        $used = $variation->sold_count > 0
+            || $variation->sold_amount > 0
+            || OrderStockMovement::withoutGlobalScopes()->where('variation_id', $variation->id)->exists()
+            // Coarse on purpose (any product's variation with this number): a false positive only
+            // means "archive instead of delete", never data loss.
+            || Order::where('variations', 'like', '%"number":' . (int) $variation->number . '%')->exists();
 
-        return response()->json(['success' => true, 'product' => $product->fresh('variations')]);
+        if ($used) {
+            $variation->forceFill(['archived_at' => now()])->save();
+            $archived = true;
+        } else {
+            $variation->delete();
+            $archived = false;
+        }
+
+        return response()->json([
+            'success'  => true,
+            'archived' => $archived,
+            'product'  => $product->fresh('variations'),
+        ]);
     }
 
     // ─── Delete ───────────────────────────────────────────────────────────────

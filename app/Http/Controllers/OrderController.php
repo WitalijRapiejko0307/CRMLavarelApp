@@ -80,7 +80,7 @@ class OrderController extends Controller
         return Inertia::render('Orders/Create', [
             'statuses'       => Order::STATUSES,
             'deliveryTypes'  => Order::DELIVERY_TYPES,
-            'products'       => Product::with('variations:id,product_id,number,name,stock')->orderBy('name')->get(['id', 'name', 'stock']),
+            'products'       => Product::with('variations:id,product_id,number,name,stock,archived_at')->orderBy('name')->get(['id', 'name', 'stock']),
             'ep_api_version' => $this->epApiVersion((int) Auth::user()->tenant_id),
             'default_courier' => \App\Support\TenantDefaults::courier((int) Auth::user()->tenant_id),
             'sender_ops'      => \App\Support\TenantDefaults::senderOps((int) Auth::user()->tenant_id),
@@ -450,7 +450,7 @@ class OrderController extends Controller
             'order'               => $order,
             'statuses'            => $this->isCallCenter() ? Order::CALL_CENTER_STATUSES : Order::STATUSES,
             'deliveryTypes'       => Order::DELIVERY_TYPES,
-            'products'              => $catalogQuery->with('variations:id,product_id,number,name,stock')->orderBy('name')->get($productColumns),
+            'products'              => $catalogQuery->with('variations:id,product_id,number,name,stock,archived_at')->orderBy('name')->get($productColumns),
             'unknownGoods'          => array_values(array_diff($order->goods ?? [], $catalogNames)),
             'isCallCenter'          => $this->isCallCenter(),
             'updatedByCallCenter'   => !$this->isCallCenter()
@@ -528,7 +528,7 @@ class OrderController extends Controller
             $goods = $data['goods'] ?? ($order->goods ?? []);
             // Goods edited without variations: keep the stored ones only while they still line up.
             $incoming = array_key_exists('variations', $data) ? $data['variations'] : $order->variationsAligned();
-            $data['variations'] = $this->normalizeVariations($goods, $incoming, (int) $order->tenant_id);
+            $data['variations'] = $this->normalizeVariations($goods, $incoming, (int) $order->tenant_id, $order->variationsAligned());
         }
 
         if (array_key_exists('poste_restante', $data)) {
@@ -561,7 +561,7 @@ class OrderController extends Controller
      * @param  array<int, mixed>|null  $variations
      * @return array<int, array{number: int, name: ?string}|null>|null
      */
-    private function normalizeVariations(array $goods, ?array $variations, int $tenantId): ?array
+    private function normalizeVariations(array $goods, ?array $variations, int $tenantId, ?array $stored = null): ?array
     {
         if (!$variations || count($variations) !== count($goods)) {
             return null;
@@ -581,6 +581,10 @@ class OrderController extends Controller
                     ->where('name', $goodName)
                     ->first();
                 $variation = $product ? $service->find($product, $number) : null;
+                // Archived variation = as if absent, except an unchanged position of an existing order.
+                if ($variation && $variation->archived_at && (int) ($stored[$i]['number'] ?? 0) !== $number) {
+                    $variation = null;
+                }
                 if ($variation) {
                     $found = ['number' => $variation->number, 'name' => $variation->name];
                     $any   = true;

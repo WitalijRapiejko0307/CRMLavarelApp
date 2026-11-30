@@ -16,6 +16,7 @@ class ProductVariation extends Model
         'stock',
         'sold_count',
         'sold_amount',
+        'archived_at',
     ];
 
     protected $casts = [
@@ -23,6 +24,7 @@ class ProductVariation extends Model
         'stock'       => 'integer',
         'sold_count'  => 'integer',
         'sold_amount' => 'float',
+        'archived_at' => 'datetime',
     ];
 
     protected static function booted(): void

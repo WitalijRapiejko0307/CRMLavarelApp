@@ -453,15 +453,15 @@
                                     </svg>
                                 </button>
                             </div>
-                            <div v-if="variationsOf(form.goods[i]).length" class="flex items-center gap-2 text-sm">
+                            <div v-if="selectableVariations(i).length" class="flex items-center gap-2 text-sm">
                                 <span class="text-xs text-gray-500 dark:text-gray-400 shrink-0">Вариация</span>
                                 <select
                                     :value="variationNumber(i)"
                                     class="flex-1 min-w-0 truncate"
                                     @change="setVariation(i, $event.target.value)"
                                 >
-                                    <option v-for="v in variationsOf(form.goods[i])" :key="v.id" :value="v.number">
-                                        №{{ v.number }} {{ v.name || '' }} · {{ v.stock }} шт
+                                    <option v-for="v in selectableVariations(i)" :key="v.id" :value="v.number">
+                                        №{{ v.number }} {{ v.name || '' }}{{ v.archived_at ? ' (архив)' : '' }} · {{ v.stock }} шт
                                     </option>
                                 </select>
                             </div>
@@ -975,6 +975,12 @@ function changeStatus() {
 function cancelDuplicateFunnel() {
     duplicateModalOpen.value = false
     newStatus.value = props.order.status
+// Archived variations are hidden unless the position already uses one.
+function selectableVariations(i) {
+    const current = form.variations[i]?.number
+    return variationsOf(form.goods[i]).filter(v => !v.archived_at || v.number === current)
+}
+
 }
 
 function confirmDuplicateFunnel({ funnel_exclude, funnel_reason }) {

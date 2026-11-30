@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\Log;
  *   sums over its variations.
  * - Number 1 without a row means "no variation" (SalesRender always has variation 1 = "Основная").
  * - For a variational product a missing variation (null) means variation 1.
+ * - An ARCHIVED variation is invisible to intake (webhook, SalesRender sync, order edits) and to new
+ *   stock deductions: it is handled exactly as if it did not exist. Its stock, sales and movements stay.
  */
 class ProductVariationService
 {
@@ -44,6 +46,7 @@ class ProductVariationService
 
         return ProductVariation::withoutGlobalScopes()
             ->where('product_id', $product->id)
+            ->whereNull('archived_at')
             ->get()
             ->first(fn (ProductVariation $v) => mb_strtolower(trim((string) $v->name)) === $needle);
     }
@@ -68,7 +71,8 @@ class ProductVariationService
 
         $existing = $this->find($product, $number);
         if ($existing) {
-            return $this->fillName($existing, $property);
+            // Archived = as if absent. Not re-created (number is unique), so "no variation".
+            return $existing->archived_at ? null : $this->fillName($existing, $property);
         }
 
         if ($number === 1) {
@@ -140,8 +144,9 @@ class ProductVariationService
      * Variation row that stock / sales of an order line belong to, or null for a plain product.
      *
      * @param  array{number?: int}|null  $orderVariation  order.variations[i]
+     * @param  bool  $includeArchived  only for reversing earlier sales; new movements ignore archived
      */
-    public function resolveForStock(Product $product, ?array $orderVariation): ?ProductVariation
+    public function resolveForStock(Product $product, ?array $orderVariation, bool $includeArchived = false): ?ProductVariation
     {
         if (!$this->isVariational($product)) {
             return null;
@@ -149,12 +154,17 @@ class ProductVariationService
 
         $number = (int) ($orderVariation['number'] ?? 1);
         $variation = $this->find($product, $number);
+        if ($variation && $variation->archived_at && !$includeArchived) {
+            $variation = null;
+        }
 
         if (!$variation && $number !== 1) {
             Log::warning('ProductVariationService: variation not found, using variation 1', [
                 'product_id' => $product->id,
                 'number'     => $number,
             ]);
+            $variation = $this->find($product, 1);
+        } elseif (!$variation) {
             $variation = $this->find($product, 1);
         }
 
