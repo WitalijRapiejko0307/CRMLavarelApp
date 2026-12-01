@@ -188,7 +188,7 @@ class EvropostService
         // ── 6. Build payload ──
         $payload = [
             'delivery_type'              => 1,
-            'weight'                     => $fullWeight,
+            'weight'                     => $fullWeight / 1000, // new API expects kg (grams → kg)
             'is_auto_delivery'           => false,
             'payment_amount'             => (string)$cashOnDelivery,
             'store_id_start'             => (int)$warehouseStart,
