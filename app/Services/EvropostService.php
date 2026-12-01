@@ -200,7 +200,7 @@ class EvropostService
             'shipment_payer'             => $shipmentPayer,
             'cash_on_delivery_payer'     => 1,
             'contractor_unn'             => (int)$contractorUnn,
-            'external_id'               => self::GOODS_ID,
+            // external_id intentionally omitted: it must be unique per shipment (GS doesn't send it either)
         ];
 
         // ── 7. Create shipment ──
