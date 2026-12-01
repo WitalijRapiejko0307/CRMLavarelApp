@@ -35,6 +35,10 @@
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
                         </svg>
                     </button>
+                    <template v-if="canPrintDocs && !editing">
+                        <button type="button" class="btn-secondary" title="Товарная накладная, 2 экземпляра" @click="openDocs('tn')">Печать ТН</button>
+                        <button type="button" class="btn-secondary" title="Товарно-транспортная накладная, 4 экземпляра" @click="openDocs('ttn')">Печать ТТН</button>
+                    </template>
                     <button v-if="!editing && !readOnly" class="btn-secondary" @click="startEdit">Редактировать</button>
                     <template v-else>
                         <button class="btn-secondary" @click="cancelEdit">Отмена</button>
@@ -51,6 +55,20 @@
         <CustomerPrefillNotice :prefill="customerPrefill" :order-id="order.id" />
 
         <SrPushStatus v-if="!isCallCenter && srPush" :order-id="order.id" :info="srPush" />
+
+        <div v-if="canPrintDocs && docHistory.length" class="mb-4 text-sm text-muted">
+            <span v-for="(h, i) in docHistory" :key="i" class="mr-4">
+                {{ h.label }} напечатана {{ h.at }}<span v-if="h.by">, {{ h.by }}</span> ({{ h.copies }} экз.)
+            </span>
+        </div>
+
+        <TransportDocPrintModal
+            v-if="canPrintDocs"
+            :open="docsModal.open"
+            :type="docsModal.type"
+            :ids="[order.id]"
+            @close="closeDocs"
+        />
 
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <!-- Left: Main info -->
@@ -734,6 +752,8 @@ import FormAlert from '@/Components/FormAlert.vue'
 import CustomerLookupNotice from '@/Components/CustomerLookupNotice.vue'
 import CustomerPrefillNotice from '@/Components/CustomerPrefillNotice.vue'
 import SrPushStatus from '@/Components/SrPushStatus.vue'
+import TransportDocPrintModal from '@/Components/TransportDocPrintModal.vue'
+import { apiFetch } from '@/utils/api'
 import { useCustomerLookup } from '@/composables/useCustomerLookup'
 import { applyCustomerToForm } from '@/utils/customerPrefill'
 import { useSubscription } from '@/composables/useSubscription'
@@ -770,6 +790,35 @@ const props = defineProps({
 })
 
 const isAdmin = computed(() => page.props.value.auth?.user?.role === 'admin')
+
+// ТН / ТТН на бланках: магазин, admin и manager
+const canPrintDocs = computed(() =>
+    !props.isCallCenter
+    && page.props.value.tenant?.type === 'store'
+    && ['admin', 'manager'].includes(page.props.value.auth?.user?.role)
+)
+const docsModal = ref({ open: false, type: 'tn' })
+const docHistory = ref([])
+
+async function loadDocHistory() {
+    if (!canPrintDocs.value) return
+    try {
+        const resp = await apiFetch(`/transport-docs/orders/${props.order.id}/history`, 'GET')
+        if (resp.ok) docHistory.value = await resp.json()
+    } catch (e) { /* журнал необязателен для страницы */ }
+}
+
+function openDocs(type) {
+    docsModal.value = { open: true, type }
+}
+
+function closeDocs() {
+    docsModal.value.open = false
+    // печать могла пройти — обновим журнал
+    setTimeout(loadDocHistory, 1500)
+}
+
+loadDocHistory()
 const blockedStatuses = computed(() => page.props.value.order_delete?.blocked_statuses ?? [])
 const orderIsDeletable = computed(() =>
     !blockedStatuses.value.includes(props.order.status)
@@ -926,6 +975,12 @@ function variationsOf(name) {
     return (props.products ?? []).find(p => p.name === name)?.variations ?? []
 }
 
+// Archived variations are hidden unless the position already uses one.
+function selectableVariations(i) {
+    const current = form.variations[i]?.number
+    return variationsOf(form.goods[i]).filter(v => !v.archived_at || v.number === current)
+}
+
 function variationNumber(i) {
     return form.variations[i]?.number ?? 1
 }
@@ -975,12 +1030,6 @@ function changeStatus() {
 function cancelDuplicateFunnel() {
     duplicateModalOpen.value = false
     newStatus.value = props.order.status
-// Archived variations are hidden unless the position already uses one.
-function selectableVariations(i) {
-    const current = form.variations[i]?.number
-    return variationsOf(form.goods[i]).filter(v => !v.archived_at || v.number === current)
-}
-
 }
 
 function confirmDuplicateFunnel({ funnel_exclude, funnel_reason }) {

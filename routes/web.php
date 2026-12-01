@@ -16,6 +16,7 @@ use App\Http\Controllers\EvropostController;
 use App\Http\Controllers\EvropostStoreController;
 use App\Http\Controllers\FinanceController;
 use App\Http\Controllers\OrderController;
+use App\Http\Controllers\TransportDocController;
 use App\Http\Controllers\SrPushController;
 use App\Http\Controllers\OnboardingController;
 use App\Http\Controllers\OrderFeedController;
@@ -60,6 +61,14 @@ Route::middleware(['auth', 'tenant'])->group(function () {
 Route::get('/', fn () => redirect('/orders'));
 
 // Orders (protected, tenant-scoped via middleware in controller)
+// ТН-2 / ТТН-1 на бланках строгой отчётности (store: admin + manager)
+Route::prefix('transport-docs')->name('transportDocs.')->middleware('tenant.type:store')->group(function () {
+    Route::post('/check', [TransportDocController::class, 'check'])->name('check');
+    Route::get('/print.pdf', [TransportDocController::class, 'pdf'])->name('print');
+    Route::get('/sample.pdf', [TransportDocController::class, 'sample'])->name('sample');
+    Route::get('/orders/{orderId}/history', [TransportDocController::class, 'history'])->whereNumber('orderId')->name('history');
+});
+
 Route::prefix('orders')->name('orders.')->group(function () {
     Route::get('/', [OrderController::class, 'index'])->name('index');
     Route::get('/import', [OrderController::class, 'importPage'])->name('import');
@@ -156,6 +165,7 @@ Route::prefix('settings')->name('settings.')->group(function () {
     Route::patch('/theme', [TenantSettingController::class, 'updateTheme'])->name('theme');
     Route::post('/', [TenantSettingController::class, 'update'])->name('update');
     Route::post('/order-columns', [TenantSettingController::class, 'updateOrderColumns'])->name('orderColumns');
+    Route::post('/transport-docs', [TransportDocController::class, 'saveSettings'])->middleware('tenant.type:store')->name('transportDocs');
     Route::post('/generate-webhook-secret', [TenantSettingController::class, 'generateWebhookSecret'])->name('generateWebhookSecret');
     Route::post('/europochta/refresh-stores', [TenantSettingController::class, 'refreshEuropochtaStores'])->name('europochta.refreshStores');
     Route::post('/telegram/test', [TenantSettingController::class, 'testTelegram'])->name('telegram.test');

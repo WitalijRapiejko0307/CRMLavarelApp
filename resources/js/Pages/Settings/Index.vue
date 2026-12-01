@@ -128,25 +128,16 @@
             <!-- Store: connect to call center -->
             <div v-if="canViewSettings && isStore" class="card">
                 <button
-                    v-if="collapseOptionalGroups"
                     type="button"
                     class="w-full flex items-center justify-between text-left"
-                    @click="toggleExtra('call_center')"
+                    :aria-expanded="isOpen('call_center')"
+                    @click="toggleSection('call_center')"
                 >
                     <h2 class="section-title">Колл-центр</h2>
-                    <span class="text-muted text-sm">{{ extraOpen.call_center ? '▾' : '▸' }}</span>
+                    <span class="text-muted text-sm">{{ isOpen('call_center') ? '▾' : '▸' }}</span>
                 </button>
-                <h2
-                    v-else
-                    class="section-title mb-4 pb-3 border-b border-gray-100 dark:border-gray-700"
-                >
-                    Колл-центр
-                </h2>
-                <p v-if="collapseOptionalGroups && !extraOpen.call_center" class="text-xs text-muted mt-2">
-                    по желанию
-                </p>
 
-                <div v-show="!collapseOptionalGroups || extraOpen.call_center" class="mt-4">
+                <div v-show="isOpen('call_center')" id="settings-call_center" class="mt-4">
 
                 <div v-if="activeConnection" class="mb-4 p-3 rounded-md bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-sm">
                     <p class="font-medium text-green-800 dark:text-green-200">
@@ -348,25 +339,16 @@
                     class="card scroll-mt-28"
                 >
                     <button
-                        v-if="isGroupCollapsible(groupKey)"
                         type="button"
-                        class="w-full flex items-center justify-between text-left pb-3 mb-4 border-b border-gray-100 dark:border-gray-700"
-                        @click="toggleGroup(groupKey)"
+                        class="w-full flex items-center justify-between text-left"
+                        :aria-expanded="isOpen(groupKey)"
+                        @click="toggleSection(groupKey)"
                     >
                         <h2 class="section-title">{{ group.label }}</h2>
-                        <span class="text-muted text-sm">{{ isGroupOpen(groupKey) ? '▾' : '▸' }}</span>
+                        <span class="text-muted text-sm">{{ isOpen(groupKey) ? '▾' : '▸' }}</span>
                     </button>
-                    <h2
-                        v-else
-                        class="section-title mb-4 pb-3 border-b border-gray-100 dark:border-gray-700"
-                    >
-                        {{ group.label }}
-                    </h2>
-                    <p v-if="!isGroupOpen(groupKey)" class="text-xs text-muted">
-                        по желанию
-                    </p>
 
-                    <div v-show="isGroupOpen(groupKey)" class="space-y-4">
+                    <div v-show="isOpen(groupKey)" class="space-y-4 mt-4 pt-4 border-t border-gray-100 dark:border-gray-700">
                         <SrIntegrationPanel
                             v-if="groupKey === 'salesrender' && srPanel"
                             :panel="srPanel"
@@ -675,6 +657,15 @@
                 </div>
             </form>
 
+            <TransportDocSettings
+                v-if="canViewSettings && isStore && transportDocs"
+                :values="transportDocs"
+                :can-edit="canEditSettings"
+                :read-only="readOnly"
+                :open-section="openSection"
+                @toggle="toggleSection"
+            />
+
             <div
                 v-if="canManageCompanyDeletion"
                 class="card border-red-200 dark:border-red-800"
@@ -734,12 +725,13 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue'
 import { Inertia } from '@inertiajs/inertia'
 import { usePage } from '@inertiajs/inertia-vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import PageHeader from '@/Components/PageHeader.vue'
 import SrIntegrationPanel from '@/Components/SrIntegrationPanel.vue'
+import TransportDocSettings from '@/Components/TransportDocSettings.vue'
 import EvropostStorePicker from '@/Components/EvropostStorePicker.vue'
 import { useTheme } from '@/composables/useTheme'
 import { useSubscription } from '@/composables/useSubscription'
@@ -747,7 +739,7 @@ import { useOnboarding } from '@/composables/useOnboarding'
 import { apiFetch } from '@/utils/api'
 
 const { readOnly, accessEndsAt, subscriptionStartsAt } = useSubscription()
-const { dismissed, canSkipOptional, visible, currentStep } = useOnboarding()
+const { dismissed, canSkipOptional } = useOnboarding()
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 const props = defineProps({
@@ -762,6 +754,7 @@ const props = defineProps({
     orderListColumns:  { type: Array, default: () => [] },
     orderColumnOptions:{ type: Array, default: () => [] },
     srPanel:           { type: Object, default: null },
+    transportDocs:     { type: Object, default: null },
 })
 
 const page = usePage()
@@ -840,34 +833,24 @@ function saveOrderColumns() {
 const connectionCodeInput = ref('')
 const includeExistingActive = ref(false)
 const connectionBusy = ref(false)
-const extraOpen = reactive({ call_center: false })
-const expandedGroups = reactive({})
-const ALWAYS_OPEN_GROUPS = ['shop', 'belpost']
+// Аккордеон: открыт максимум один блок; при открытии страницы все закрыты.
+const openSection = ref(null)
 
-const collapseOptionalGroups = computed(() =>
-    visible.value && currentStep.value !== 'other'
-)
-
-function isGroupAlwaysOpen(groupKey) {
-    return ALWAYS_OPEN_GROUPS.includes(groupKey)
+function isOpen(key) {
+    return openSection.value === key
 }
 
-function isGroupCollapsible(groupKey) {
-    return collapseOptionalGroups.value && !isGroupAlwaysOpen(groupKey)
+function toggleSection(key) {
+    openSection.value = openSection.value === key ? null : key
 }
 
-function isGroupOpen(groupKey) {
-    if (isGroupAlwaysOpen(groupKey)) return true
-    if (!collapseOptionalGroups.value) return true
-    return !!expandedGroups[groupKey]
+function openFromHash() {
+    const m = /^#settings-(.+)$/.exec(window.location.hash || '')
+    if (m) openSection.value = decodeURIComponent(m[1])
 }
 
-function toggleGroup(groupKey) {
-    expandedGroups[groupKey] = !isGroupOpen(groupKey)
-}
-
-function toggleExtra(key) {
-    extraOpen[key] = !extraOpen[key]
+function onSettingsOpen(e) {
+    if (e && e.detail) openSection.value = String(e.detail)
 }
 
 function restoreOnboarding() {
@@ -993,6 +976,14 @@ const themeOptions = [
 
 onMounted(() => {
     preference.value = props.theme || page.props.value.auth?.user?.theme || preference.value
+    openFromHash()
+    window.addEventListener('settings-open', onSettingsOpen)
+    window.addEventListener('hashchange', openFromHash)
+})
+
+onBeforeUnmount(() => {
+    window.removeEventListener('settings-open', onSettingsOpen)
+    window.removeEventListener('hashchange', openFromHash)
 })
 
 async function selectTheme(value) {

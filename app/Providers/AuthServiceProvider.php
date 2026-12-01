@@ -30,6 +30,13 @@ class AuthServiceProvider extends ServiceProvider
         Gate::define('view-settings', fn ($user) => $user->isTenantUser() && in_array($user->role, ['admin', 'manager']));
         Gate::define('manage-settings', fn ($user) => $user->isTenantUser() && $user->role === 'admin');
 
+        // ТН/ТТН на бланках строгой отчётности: admin и manager магазина
+        Gate::define('print-transport-docs', fn ($user) =>
+            $user->isTenantUser()
+            && $user->tenant && $user->tenant->isStore()
+            && in_array($user->role, ['admin', 'manager'], true)
+        );
+
         // Finance: admin + manager can access finance module
         Gate::define('view-finances', fn ($user) => $user->isTenantUser() && in_array($user->role, ['admin', 'manager']));
 

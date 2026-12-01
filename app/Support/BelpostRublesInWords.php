@@ -41,6 +41,14 @@ class BelpostRublesInWords
             . self::pluralKopecks($kopecks);
     }
 
+    /**
+     * Positive integer in words (masculine), e.g. 21 → «двадцать один»; 0 → «ноль».
+     */
+    public static function number(int $n): string
+    {
+        return $n <= 0 ? 'ноль' : trim(self::tripletsToWords($n, false));
+    }
+
     private static function tripletsToWords(int $number, bool $useFemaleOnes): string
     {
         if ($number === 0) {

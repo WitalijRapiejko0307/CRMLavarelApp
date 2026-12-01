@@ -94,7 +94,7 @@ class RecordingAddressService extends AddressService
     {
     }
 
-    public function search(string $query): array
+    public function search(string $query, string $type = 'address'): array
     {
         $normalized = $this->normalizeAddressPart($query);
         $this->searches[] = $normalized;

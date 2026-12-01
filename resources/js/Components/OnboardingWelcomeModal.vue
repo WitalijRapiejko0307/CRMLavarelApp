@@ -90,9 +90,13 @@ function dismiss() {
 }
 
 function scrollToBelpost() {
-    document.getElementById('settings-belpost')?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
+    // На странице настроек блоки свёрнуты: сначала раскрываем «Белпочту».
+    window.dispatchEvent(new CustomEvent('settings-open', { detail: 'belpost' }))
+    nextTick(() => {
+        document.getElementById('settings-belpost')?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+        })
     })
 }
 

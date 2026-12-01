@@ -136,6 +136,26 @@
                 >
                     {{ bulkApplying ? 'Применяю…' : 'Применить' }}
                 </button>
+                <template v-if="canPrintDocs">
+                    <button
+                        type="button"
+                        class="btn-secondary btn-sm"
+                        :disabled="bulkApplying"
+                        title="Товарная накладная, 2 экземпляра"
+                        @click="openDocs('tn')"
+                    >
+                        Печать ТН
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-secondary btn-sm"
+                        :disabled="bulkApplying"
+                        title="Товарно-транспортная накладная, 4 экземпляра"
+                        @click="openDocs('ttn')"
+                    >
+                        Печать ТТН
+                    </button>
+                </template>
                 <button
                     type="button"
                     class="btn-secondary btn-sm"
@@ -370,6 +390,14 @@
             @confirm="confirmDeleteOrder"
         />
 
+        <TransportDocPrintModal
+            v-if="canPrintDocs"
+            :open="docsModal.open"
+            :type="docsModal.type"
+            :ids="docsModal.ids"
+            @close="docsModal.open = false"
+        />
+
         <BulkStatusConfirmModal
             :open="confirmModalOpen"
             :count="selectedCount"
@@ -397,6 +425,7 @@ import DateInput from '@/Components/DateInput.vue'
 import OrderStatusSelect from '@/Components/OrderStatusSelect.vue'
 import DeleteOrderModal from '@/Components/DeleteOrderModal.vue'
 import BulkStatusConfirmModal from '@/Components/BulkStatusConfirmModal.vue'
+import TransportDocPrintModal from '@/Components/TransportDocPrintModal.vue'
 import { useSubscription } from '@/composables/useSubscription'
 import { useOnboarding } from '@/composables/useOnboarding'
 import { useOrderFeed } from '@/composables/useOrderFeed'
@@ -467,6 +496,17 @@ async function confirmDeleteOrder() {
 
 // --- Bulk status ---
 const selectedIds       = ref(new Set())
+
+// ТН / ТТН на бланках: магазин, admin и manager
+const canPrintDocs = computed(() => {
+    const p = usePage().props.value
+    return p.tenant?.type === 'store' && ['admin', 'manager'].includes(p.auth?.user?.role)
+})
+const docsModal = ref({ open: false, type: 'tn', ids: [] })
+
+function openDocs(type) {
+    docsModal.value = { open: true, type, ids: [...selectedIds.value] }
+}
 const bulkStatus        = ref('')
 const bulkApplying      = ref(false)
 const confirmModalOpen  = ref(false)

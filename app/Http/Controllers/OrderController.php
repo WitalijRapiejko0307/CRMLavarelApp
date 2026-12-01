@@ -133,7 +133,7 @@ class OrderController extends Controller
         $this->orderAssignment->assignCallCenter($order);
         $this->customers->registerLookup($order);
 
-        return redirect()->route('orders.show', $order)
+        return redirect()->route('orders.index')
             ->with('message', 'Заказ создан.');
     }
 

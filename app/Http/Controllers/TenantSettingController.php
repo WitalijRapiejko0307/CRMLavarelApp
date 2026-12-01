@@ -6,6 +6,7 @@ use App\Exceptions\TelegramException;
 use App\Jobs\SendDailyDigestJob;
 use App\Models\TenantSetting;
 use App\Support\TenantOrderListColumns;
+use App\Support\TransportDocs\TransportDocSettings;
 use App\Services\ConnectionService;
 use App\Services\EvropostStoreSearchService;
 use App\Services\SmsService;
@@ -244,6 +245,9 @@ class TenantSettingController extends Controller
             'connectionData'   => $connectionData,
             'webhook_url'      => $canView ? static::webhookUrl() : null,
             'srPanel'          => $canView && $tenant->isStore() ? $this->srPanel((int) $tenantId) : null,
+            'transportDocs'    => $canView && $tenant->isStore()
+                ? TransportDocSettings::load((int) $tenantId)
+                : null,
             'orderListColumns' => $canView && $tenant->isStore()
                 ? TenantOrderListColumns::fieldsForTenant($tenantId)
                 : [],
