@@ -332,6 +332,7 @@
 </template>
 
 <script setup>
+import { confirmDialog } from '@/composables/useConfirm'
 import { ref, computed, watch } from 'vue'
 import { Inertia } from '@inertiajs/inertia'
 import AppLayout from '@/Layouts/AppLayout.vue'
@@ -516,7 +517,7 @@ async function saveExpense() {
 }
 
 async function deleteExpense(exp) {
-    if (!confirm('Удалить расход?')) return
+    if (!(await confirmDialog({ title: 'Удалить расход?', confirmText: 'Удалить', danger: true }))) return
     const resp = await apiFetch(`/finances/expenses/${exp.id}`, 'DELETE')
     const data = await resp.json()
     if (data.success) apply()
@@ -561,7 +562,7 @@ async function saveIncome() {
 }
 
 async function deleteIncome(inc) {
-    if (!confirm('Удалить запись о доходе?')) return
+    if (!(await confirmDialog({ title: 'Удалить запись о доходе?', confirmText: 'Удалить', danger: true }))) return
     const resp = await apiFetch(`/finances/income/${inc.id}`, 'DELETE')
     const data = await resp.json()
     if (data.success) apply()
