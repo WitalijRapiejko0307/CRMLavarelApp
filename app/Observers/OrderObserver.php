@@ -100,6 +100,7 @@ class OrderObserver
             'to_status'   => $toStatus,
             'user_id'     => auth()->id(),
             'created_at'  => $eventAt,
+            'note'        => $order->statusChangeNote,
         ]);
 
         if (!$hasEventAt) {

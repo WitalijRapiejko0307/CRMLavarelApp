@@ -5,10 +5,13 @@ namespace App\Models;
 use App\Scopes\TenantScope;
 use App\Support\BelpostBatchRules;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class MailBatch extends Model
 {
+    use SoftDeletes;
+
     /**
      * Lifecycle statuses for a batch.
      * draft       → items being added
@@ -116,6 +119,7 @@ class MailBatch extends Model
         'label_size',
         'belpost_committed',
         'status',
+        'deleted_by',
     ];
 
     protected $casts = [

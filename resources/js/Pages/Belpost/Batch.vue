@@ -115,6 +115,18 @@
                             Создайте партию слева — выберите тип отправления и кто платит.
                         </p>
                     </div>
+                    <div v-if="isAdmin && batchList.length > 0" class="flex items-center justify-between mb-2 text-xs">
+                        <span class="text-gray-400 dark:text-gray-500">Выбрано: {{ selectedForDelete.length }}</span>
+                        <button
+                            type="button"
+                            class="text-red-600 hover:text-red-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                            :disabled="deleting || readOnly || selectedForDelete.length === 0"
+                            @click="deleteSelectedBatches"
+                        >
+                            {{ deleting ? 'Удаляю…' : 'Удалить выбранные' }}
+                        </button>
+                    </div>
+                    <p v-if="deleteMessage" :class="['text-xs mb-2 whitespace-pre-line', deleteFailed ? 'text-red-600' : 'text-green-600']">{{ deleteMessage }}</p>
                     <ul class="space-y-2">
                         <li
                             v-for="b in batchList"
@@ -126,7 +138,17 @@
                             @click="selectBatch(b)"
                         >
                             <div class="flex items-center justify-between">
-                                <span class="font-mono text-gray-700 dark:text-gray-300">{{ b.batch_id }}</span>
+                                <span class="flex items-center gap-2">
+                                    <input
+                                        v-if="isAdmin"
+                                        type="checkbox"
+                                        class="rounded border-gray-300"
+                                        :value="b.id"
+                                        v-model="selectedForDelete"
+                                        @click.stop
+                                    />
+                                    <span class="font-mono text-gray-700 dark:text-gray-300">{{ b.batch_id }}</span>
+                                </span>
                                 <span :class="badgeClass(b.status)" class="inline-flex items-center rounded-full font-medium px-2 py-0.5 text-xs">{{ badgeLabel(b.status) }}</span>
                             </div>
                             <div class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
@@ -451,10 +473,12 @@ import PackingChecklist from '@/Components/PackingChecklist.vue'
 import { useSubscription } from '@/composables/useSubscription'
 import { useOnboarding } from '@/composables/useOnboarding'
 import { Inertia } from '@inertiajs/inertia'
-import { Link } from '@inertiajs/inertia-vue3'
+import { Link, usePage } from '@inertiajs/inertia-vue3'
 import { apiFetch, apiDownload } from '@/utils/api'
 
 const { readOnly } = useSubscription()
+const page = usePage()
+const isAdmin = computed(() => page.props.value.auth?.user?.role === 'admin')
 const { belpostReady, currentStep } = useOnboarding()
 const showBelpostHints = computed(() => currentStep.value === 'belpost')
 
@@ -504,6 +528,45 @@ const showPartialReceiptOption = computed(() =>
 )
 
 const activeBatch = ref(null)
+
+// ── Batch deletion (admin only) ────────────────────────────────────────────
+const selectedForDelete = ref([])
+const deleting          = ref(false)
+const deleteMessage     = ref('')
+const deleteFailed      = ref(false)
+
+async function deleteSelectedBatches() {
+    if (readOnly.value || deleting.value || selectedForDelete.value.length === 0) return
+    const n = selectedForDelete.value.length
+    if (!confirm(`Удалить партии (${n}) на Белпочте и в CRM? Заказы вернутся в очередь «Отправить» без трек-номеров.`)) return
+
+    deleting.value = true
+    deleteMessage.value = ''
+    try {
+        const resp = await apiFetch('/belpost/batches/delete', 'POST', { ids: selectedForDelete.value })
+        const data = await resp.json()
+        const results = data.results ?? []
+        const doneIds = results.filter(r => r.success).map(r => r.id)
+
+        batchList.value = batchList.value.filter(b => !doneIds.includes(b.id))
+        selectedForDelete.value = selectedForDelete.value.filter(id => !doneIds.includes(id))
+        if (activeBatch.value && doneIds.includes(activeBatch.value.id)) activeBatch.value = null
+
+        const released = results.reduce((sum, r) => sum + (r.orders_released ?? 0), 0)
+        const errors = results.filter(r => !r.success).map(r => r.message)
+        deleteFailed.value = errors.length > 0
+        deleteMessage.value = [
+            doneIds.length ? `Удалено партий: ${doneIds.length}, заказов возвращено в «Отправить»: ${released}` : '',
+            ...errors,
+        ].filter(Boolean).join('\n') || (data.message ?? 'Ошибка')
+        if (doneIds.length) Inertia.reload({ only: ['eligibleOrders', 'batchOrders'], preserveScroll: true })
+    } catch (e) {
+        deleteFailed.value = true
+        deleteMessage.value = e.message
+    } finally {
+        deleting.value = false
+    }
+}
 
 const labelSizeOptions = computed(() => props.labelSizes)
 

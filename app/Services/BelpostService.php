@@ -17,6 +17,7 @@ class BelpostService
     private const LIST_V1          = '/api/v1/batch-mailing/list';
     private const ITEM_V2          = '/api/v2/batch-mailing/list/{id}/item';
     private const COMMIT_V2        = '/api/v2/batch-mailing/list/{id}/commit';
+    private const DELETE_V2        = '/api/v2/batch-mailing/list-delete';
 
     private string $authToken;
     private string $elc;
@@ -372,6 +373,33 @@ class BelpostService
         if (!$response->successful()) {
             $this->throwApiError('commitActiveList', $response);
         }
+    }
+
+    // ─── deleteList ───────────────────────────────────────────────────────────
+
+    /**
+     * Delete a batch on Belpost: POST /api/v2/batch-mailing/list-delete {"ids":[id]} → 204.
+     *
+     * @return bool true  — deleted now; false — Belpost reports the batch does not exist (already gone)
+     * @throws \RuntimeException when Belpost refuses (e.g. batch is already being processed) or on API error
+     */
+    public function deleteList(MailBatch $batch): bool
+    {
+        $id = ctype_digit((string) $batch->batch_id) ? (int) $batch->batch_id : $batch->batch_id;
+
+        $response = Http::timeout(30)
+            ->withHeaders($this->headers())
+            ->post(self::API_BASE . self::DELETE_V2, ['ids' => [$id]]);
+
+        if ($response->successful()) {
+            return true;
+        }
+
+        if ($response->status() === 404) {
+            return false;
+        }
+
+        $this->throwApiError('deleteList', $response);
     }
 
     // ─── Private helpers ──────────────────────────────────────────────────────

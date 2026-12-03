@@ -90,6 +90,7 @@ Route::prefix('orders')->name('orders.')->group(function () {
 Route::prefix('belpost')->name('belpost.')->middleware('tenant.type:store')->group(function () {
     Route::get('/', [BelpostController::class, 'index'])->name('index');
     Route::post('/batches', [BelpostController::class, 'createBatch'])->name('batches.create');
+    Route::post('/batches/delete', [BelpostController::class, 'destroyBatches'])->name('batches.destroy');
     Route::post('/batches/{batch}/items', [BelpostController::class, 'processOrder'])->name('batches.processOrder');
     Route::post('/batches/{batch}/items/{order}/remove', [BelpostController::class, 'removeOrder'])->name('batches.removeOrder');
     Route::post('/batches/{batch}/commit', [BelpostController::class, 'commit'])->name('batches.commit');

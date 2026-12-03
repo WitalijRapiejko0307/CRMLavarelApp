@@ -241,6 +241,9 @@ class Order extends Model
         'created_at',
     ];
 
+    /** Transient: reason text stored in order_status_history.note on the next status change. */
+    public ?string $statusChangeNote = null;
+
     protected $casts = [
         'goods'             => 'array',
         'quantities'        => 'array',

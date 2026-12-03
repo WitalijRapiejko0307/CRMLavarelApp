@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Models\TenantSetting;
 use App\Rules\BelarusPhone;
 use App\Rules\FullNameTwoParts;
+use App\Services\BelpostBatchDeletionService;
 use App\Services\BelpostLabelLogger;
 use App\Services\BelpostLabelService;
 use App\Services\BelpostPartialReceiptOpisService;
@@ -222,6 +223,41 @@ class BelpostController extends Controller
                 'error_message' => $e->getMessage(),
             ], 422);
         }
+    }
+
+    // ─── Delete ───────────────────────────────────────────────────────────────
+
+    /**
+     * POST /belpost/batches/delete   (admin only)
+     * Body: { ids: int[] } — CRM batch ids. Deletes each on Belpost first, then in CRM.
+     */
+    public function destroyBatches(Request $request, BelpostBatchDeletionService $deletion): JsonResponse
+    {
+        abort_unless(Auth::user()->isAdmin(), 403, 'Удалять партии может только администратор');
+
+        $data = $request->validate([
+            'ids'   => ['required', 'array', 'min:1', 'max:50'],
+            'ids.*' => ['integer', 'distinct'],
+        ]);
+
+        $batches = MailBatch::whereIn('id', $data['ids'])->get()->keyBy('id');
+        $results = [];
+
+        foreach ($data['ids'] as $id) {
+            $batch = $batches->get($id);
+
+            $results[] = ['id' => $id] + ($batch
+                ? $deletion->delete($batch, (int) Auth::id())
+                : ['success' => false, 'already_deleted' => false, 'orders_released' => 0, 'message' => 'Партия не найдена']);
+        }
+
+        $ok = count(array_filter($results, fn ($r) => $r['success']));
+
+        return response()->json([
+            'success' => $ok === count($results),
+            'deleted' => $ok,
+            'results' => $results,
+        ], $ok > 0 ? 200 : 422);
     }
 
     // ─── Commit ───────────────────────────────────────────────────────────────

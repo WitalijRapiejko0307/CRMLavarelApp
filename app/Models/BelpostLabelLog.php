@@ -9,6 +9,7 @@ class BelpostLabelLog extends Model
 {
     public const KIND_BLANKS = 'blanks';
     public const KIND_OPIS   = 'opis';
+    public const KIND_DELETE = 'delete';
 
     public const RESULT_SUCCESS = 'success';
     public const RESULT_ERROR   = 'error';
