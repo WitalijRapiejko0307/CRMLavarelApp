@@ -5,18 +5,59 @@
                 <template #title>
                     <h1 class="page-title">Финансы</h1>
                 </template>
-                <template #actions>
-                    <button class="btn-secondary btn-sm touch-target" @click="prevMonth">&#8249;</button>
-                    <input
-                        type="month"
-                        v-model="currentMonth"
-                        class="input py-1.5"
-                        @change="loadMonth"
-                    />
-                    <button class="btn-secondary btn-sm touch-target" @click="nextMonth">&#8250;</button>
-                </template>
             </PageHeader>
         </template>
+
+        <!-- Filters -->
+        <div class="card py-3 mb-4">
+            <div class="flex flex-wrap items-center gap-2">
+                <div class="flex items-center gap-1">
+                    <button class="btn-secondary btn-sm touch-target" title="Назад" @click="shiftPeriod(-1)">&#8249;</button>
+                    <template v-if="mode === 'month'">
+                        <input type="month" v-model="month" class="input py-1.5" @change="apply" />
+                    </template>
+                    <template v-else>
+                        <input type="date" v-model="from" class="input py-1.5" @change="apply" />
+                        <span class="text-muted">—</span>
+                        <input type="date" v-model="to" class="input py-1.5" @change="apply" />
+                    </template>
+                    <button class="btn-secondary btn-sm touch-target" title="Вперёд" @click="shiftPeriod(1)">&#8250;</button>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1">
+                    <button class="btn-secondary btn-sm" @click="preset('this')">Этот месяц</button>
+                    <button class="btn-secondary btn-sm" @click="preset('prev')">Прошлый месяц</button>
+                    <button class="btn-secondary btn-sm" @click="preset('quarter')">Квартал</button>
+                    <button class="btn-secondary btn-sm" @click="preset('year')">Год</button>
+                    <button class="btn-secondary btn-sm" :class="mode === 'range' ? 'ring-1 ring-indigo-500' : ''" @click="preset('range')">Свой период</button>
+                </div>
+
+                <details class="relative">
+                    <summary class="btn-secondary btn-sm cursor-pointer list-none">
+                        Категория<span v-if="selCats.length"> ({{ selCats.length }})</span> ▾
+                    </summary>
+                    <div class="absolute z-20 mt-1 w-56 card p-2 shadow-lg space-y-1">
+                        <label v-for="cat in categories" :key="cat" class="flex items-center gap-2 text-sm cursor-pointer">
+                            <input type="checkbox" :checked="selCats.includes(cat)" @change="toggleCat(cat)" />
+                            {{ cat }}
+                        </label>
+                    </div>
+                </details>
+
+                <input
+                    v-model="q"
+                    type="search"
+                    class="input py-1.5 flex-1 min-w-[160px]"
+                    placeholder="Поиск по описанию…"
+                    @input="onSearch"
+                />
+
+                <button v-if="hasActiveFilters" class="btn-secondary btn-sm" @click="resetFilters">
+                    Сбросить ({{ activeCount }})
+                </button>
+            </div>
+            <p v-for="err in filterErrors" :key="err" class="text-xs text-red-600 mt-2">{{ err }}</p>
+        </div>
 
         <!-- Summary cards -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
@@ -42,21 +83,26 @@
             <div class="card">
                 <div class="flex items-center justify-between mb-4">
                     <h2 class="section-title">Расходы</h2>
-                <button v-if="!readOnly" class="btn-primary btn-sm" @click="openExpenseModal">+ Добавить</button>
+                <button v-if="!readOnly" class="btn-primary btn-sm" @click="openExpenseModal()">+ Добавить</button>
                 </div>
 
                 <!-- Category summary -->
                 <div v-if="Object.keys(byCat).length" class="mb-4 flex flex-wrap gap-2">
-                    <span
+                    <button
                         v-for="(sum, cat) in byCat" :key="cat"
-                        class="text-xs bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300 rounded-full px-2 py-0.5"
+                        type="button"
+                        class="text-xs rounded-full px-2 py-0.5 transition-colors"
+                        :class="selCats.includes(cat)
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'"
+                        @click="toggleCat(cat)"
                     >
                         {{ cat }}: <strong>{{ fmt(sum) }}</strong>
-                    </span>
+                    </button>
                 </div>
 
                 <div v-if="expenseList.length === 0" class="text-center py-8 text-gray-400 dark:text-gray-500 text-sm">
-                    Нет расходов за этот месяц
+                    Нет расходов за выбранный период
                 </div>
                 <ResponsiveList v-else>
                     <template #table>
@@ -79,12 +125,19 @@
                                         </td>
                                         <td class="py-2 text-gray-600 dark:text-gray-400 max-w-[160px] truncate">{{ exp.description ?? '—' }}</td>
                                         <td class="py-2 text-right font-medium text-red-500 dark:text-red-400">{{ fmt(exp.amount) }}</td>
-                                        <td class="py-2 text-right">
-                                            <button
-                                                class="text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-                                                title="Удалить"
-                                                @click="deleteExpense(exp)"
-                                            >✕</button>
+                                        <td class="py-2 text-right whitespace-nowrap">
+                                            <template v-if="!readOnly">
+                                                <button
+                                                    class="text-gray-300 dark:text-gray-600 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors mr-2"
+                                                    title="Редактировать"
+                                                    @click="openExpenseModal(exp)"
+                                                >✎</button>
+                                                <button
+                                                    class="text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                                                    title="Удалить"
+                                                    @click="deleteExpense(exp)"
+                                                >✕</button>
+                                            </template>
                                         </td>
                                     </tr>
                                 </tbody>
@@ -100,11 +153,18 @@
                                 </span>
                                 <div class="flex items-center gap-2 shrink-0">
                                     <span class="font-medium text-red-500 dark:text-red-400">{{ fmt(exp.amount) }}</span>
-                                    <button
-                                        class="touch-target text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-                                        title="Удалить"
-                                        @click="deleteExpense(exp)"
-                                    >✕</button>
+                                    <template v-if="!readOnly">
+                                        <button
+                                            class="touch-target text-gray-300 dark:text-gray-600 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors"
+                                            title="Редактировать"
+                                            @click="openExpenseModal(exp)"
+                                        >✎</button>
+                                        <button
+                                            class="touch-target ml-2 text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                                            title="Удалить"
+                                            @click="deleteExpense(exp)"
+                                        >✕</button>
+                                    </template>
                                 </div>
                             </div>
                             <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 truncate">{{ exp.description ?? '—' }}</p>
@@ -118,11 +178,11 @@
             <div class="card">
                 <div class="flex items-center justify-between mb-4">
                     <h2 class="section-title">Доходы</h2>
-                <button v-if="!readOnly" class="btn-primary btn-sm" @click="openIncomeModal">+ Добавить</button>
+                <button v-if="!readOnly" class="btn-primary btn-sm" @click="openIncomeModal()">+ Добавить</button>
                 </div>
 
                 <div v-if="incomeListData.length === 0" class="text-center py-8 text-gray-400 dark:text-gray-500 text-sm">
-                    Нет доходов за этот месяц
+                    Нет доходов за выбранный период
                 </div>
                 <ResponsiveList v-else>
                     <template #table>
@@ -146,12 +206,20 @@
                                         </td>
                                         <td class="py-2 text-gray-600 dark:text-gray-400 max-w-[160px] truncate">{{ inc.description ?? '—' }}</td>
                                         <td class="py-2 text-right font-medium text-green-600 dark:text-green-400">{{ fmt(inc.amount) }}</td>
-                                        <td class="py-2 text-right">
-                                            <button
-                                                class="text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-                                                title="Удалить"
-                                                @click="deleteIncome(inc)"
-                                            >✕</button>
+                                        <td class="py-2 text-right whitespace-nowrap">
+                                            <a v-if="inc.order_id" :href="`/orders/${inc.order_id}`" class="text-xs text-muted hover:underline">из заказа №{{ inc.order_id }}</a>
+                                            <template v-else-if="!readOnly">
+                                                <button
+                                                    class="text-gray-300 dark:text-gray-600 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors mr-2"
+                                                    title="Редактировать"
+                                                    @click="openIncomeModal(inc)"
+                                                >✎</button>
+                                                <button
+                                                    class="text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                                                    title="Удалить"
+                                                    @click="deleteIncome(inc)"
+                                                >✕</button>
+                                            </template>
                                         </td>
                                     </tr>
                                 </tbody>
@@ -168,11 +236,19 @@
                                 <span v-else class="text-xs text-gray-400 dark:text-gray-500">—</span>
                                 <div class="flex items-center gap-2 shrink-0">
                                     <span class="font-medium text-green-600 dark:text-green-400">{{ fmt(inc.amount) }}</span>
-                                    <button
-                                        class="touch-target text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-                                        title="Удалить"
-                                        @click="deleteIncome(inc)"
-                                    >✕</button>
+                                    <a v-if="inc.order_id" :href="`/orders/${inc.order_id}`" class="text-xs text-muted hover:underline">из заказа №{{ inc.order_id }}</a>
+                                    <template v-else-if="!readOnly">
+                                        <button
+                                            class="touch-target text-gray-300 dark:text-gray-600 hover:text-indigo-500 dark:hover:text-indigo-400 transition-colors"
+                                            title="Редактировать"
+                                            @click="openIncomeModal(inc)"
+                                        >✎</button>
+                                        <button
+                                            class="touch-target ml-2 text-gray-300 dark:text-gray-600 hover:text-red-500 dark:hover:text-red-400 transition-colors"
+                                            title="Удалить"
+                                            @click="deleteIncome(inc)"
+                                        >✕</button>
+                                    </template>
                                 </div>
                             </div>
                             <p class="mt-1 text-sm text-gray-600 dark:text-gray-400 truncate">{{ inc.description ?? '—' }}</p>
@@ -186,7 +262,7 @@
         <!-- ── Add Expense Modal ── -->
         <div v-if="expenseModal" class="modal-backdrop" @click.self="expenseModal = false">
             <div class="modal-box">
-                <h2 class="section-title mb-4">Добавить расход</h2>
+                <h2 class="section-title mb-4">{{ editingExpenseId ? 'Редактировать расход' : 'Добавить расход' }}</h2>
                 <div class="space-y-3">
                     <div class="grid grid-cols-2 gap-3">
                         <div>
@@ -213,7 +289,7 @@
                 <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3 mt-5">
                     <button class="btn-secondary justify-center" @click="expenseModal = false">Отмена</button>
                     <button class="btn-primary justify-center" :disabled="saving" @click="saveExpense">
-                        {{ saving ? 'Сохраняю…' : 'Добавить' }}
+                        {{ saving ? 'Сохраняю…' : (editingExpenseId ? 'Сохранить' : 'Добавить') }}
                     </button>
                 </div>
             </div>
@@ -222,7 +298,7 @@
         <!-- ── Add Income Modal ── -->
         <div v-if="incomeModal" class="modal-backdrop" @click.self="incomeModal = false">
             <div class="modal-box">
-                <h2 class="section-title mb-4">Добавить доход</h2>
+                <h2 class="section-title mb-4">{{ editingIncomeId ? 'Редактировать доход' : 'Добавить доход' }}</h2>
                 <div class="space-y-3">
                     <div class="grid grid-cols-2 gap-3">
                         <div>
@@ -247,7 +323,7 @@
                 <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3 mt-5">
                     <button class="btn-secondary justify-center" @click="incomeModal = false">Отмена</button>
                     <button class="btn-primary justify-center" :disabled="saving" @click="saveIncome">
-                        {{ saving ? 'Сохраняю…' : 'Добавить' }}
+                        {{ saving ? 'Сохраняю…' : (editingIncomeId ? 'Сохранить' : 'Добавить') }}
                     </button>
                 </div>
             </div>
@@ -256,7 +332,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { Inertia } from '@inertiajs/inertia'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import PageHeader from '@/Components/PageHeader.vue'
@@ -277,45 +353,141 @@ const props = defineProps({
     byCategory:    { type: Object, default: () => ({}) },
     categories:    { type: Array,  default: () => [] },
     month:         { type: String, default: '' },
+    filters:       { type: Object, default: () => ({}) },
+    filterErrors:  { type: Array,  default: () => [] },
 })
 
 // ── State ─────────────────────────────────────────────────────────────────────
-const expenseList   = ref([...props.expenses])
+const expenseList    = ref([...props.expenses])
 const incomeListData = ref([...props.incomeList])
-const currentMonth  = ref(props.month)
-const byCat         = ref({ ...props.byCategory })
+const byCat          = ref({ ...props.byCategory })
+
+watch(() => props.expenses,   v => { expenseList.value = [...v] })
+watch(() => props.incomeList, v => { incomeListData.value = [...v] })
+watch(() => props.byCategory, v => { byCat.value = { ...v } })
+
+const mode    = ref(props.filters.mode ?? 'month')
+const month   = ref(props.filters.month ?? props.month ?? '')
+const from    = ref(props.filters.from ?? '')
+const to      = ref(props.filters.to ?? '')
+const selCats = ref([...(props.filters.categories ?? [])])
+const q       = ref(props.filters.q ?? '')
 
 const expenseModal = ref(false)
 const incomeModal  = ref(false)
 const saving       = ref(false)
 const formError    = ref('')
+const editingExpenseId = ref(null)
+const editingIncomeId  = ref(null)
 
-const todayStr = new Date().toISOString().slice(0, 10)
+function ymd(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+function ym(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+const todayStr = ymd(new Date())
 const expForm = ref({ amount: '', date: todayStr, category: props.categories[0] ?? '', description: '' })
 const incForm = ref({ amount: '', date: todayStr, source: '', description: '' })
 
-// ── Month navigation ─────────────────────────────────────────────────────────
-function loadMonth() {
-    Inertia.get('/finances', { month: currentMonth.value }, { preserveState: false })
+// ── Filters ──────────────────────────────────────────────────────────────────
+const currentMonthStr = ym(new Date())
+const hasActiveFilters = computed(() =>
+    mode.value === 'range' || month.value !== currentMonthStr || selCats.value.length > 0 || q.value.trim() !== ''
+)
+const activeCount = computed(() =>
+    (mode.value === 'range' || month.value !== currentMonthStr ? 1 : 0)
+    + (selCats.value.length ? 1 : 0)
+    + (q.value.trim() ? 1 : 0)
+)
+
+function apply() {
+    const params = {}
+    if (mode.value === 'range') {
+        if (from.value) params.from = from.value
+        if (to.value) params.to = to.value
+    } else if (month.value) {
+        params.month = month.value
+    }
+    if (selCats.value.length) params.category = selCats.value
+    if (q.value.trim()) params.q = q.value.trim()
+    Inertia.get('/finances', params, { preserveState: true, preserveScroll: true, replace: true })
 }
 
-function prevMonth() {
-    const [y, m] = currentMonth.value.split('-').map(Number)
-    const d = new Date(y, m - 2, 1)
-    currentMonth.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-    loadMonth()
+function preset(kind) {
+    const now = new Date()
+    if (kind === 'range') {
+        mode.value = 'range'
+        if (!from.value) from.value = ymd(new Date(now.getFullYear(), now.getMonth(), 1))
+        if (!to.value) to.value = todayStr
+    } else if (kind === 'this' || kind === 'prev') {
+        mode.value = 'month'
+        month.value = ym(kind === 'this' ? now : new Date(now.getFullYear(), now.getMonth() - 1, 1))
+    } else if (kind === 'quarter') {
+        const qs = Math.floor(now.getMonth() / 3) * 3
+        mode.value = 'range'
+        from.value = ymd(new Date(now.getFullYear(), qs, 1))
+        to.value = ymd(new Date(now.getFullYear(), qs + 3, 0))
+    } else if (kind === 'year') {
+        mode.value = 'range'
+        from.value = `${now.getFullYear()}-01-01`
+        to.value = `${now.getFullYear()}-12-31`
+    }
+    apply()
 }
 
-function nextMonth() {
-    const [y, m] = currentMonth.value.split('-').map(Number)
-    const d = new Date(y, m, 1)
-    currentMonth.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-    loadMonth()
+function shiftPeriod(dir) {
+    if (mode.value === 'month') {
+        const [y, m] = month.value.split('-').map(Number)
+        month.value = ym(new Date(y, m - 1 + dir, 1))
+    } else {
+        if (!from.value || !to.value) return
+        const f = new Date(from.value + 'T00:00:00')
+        const t = new Date(to.value + 'T00:00:00')
+        const days = Math.round((t - f) / 86400000) + 1
+        f.setDate(f.getDate() + dir * days)
+        t.setDate(t.getDate() + dir * days)
+        from.value = ymd(f)
+        to.value = ymd(t)
+    }
+    apply()
+}
+
+function toggleCat(cat) {
+    selCats.value = selCats.value.includes(cat)
+        ? selCats.value.filter(c => c !== cat)
+        : [...selCats.value, cat]
+    apply()
+}
+
+let searchTimer = null
+function onSearch() {
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(apply, 400)
+}
+
+function resetFilters() {
+    mode.value = 'month'
+    month.value = currentMonthStr
+    from.value = ''
+    to.value = ''
+    selCats.value = []
+    q.value = ''
+    apply()
 }
 
 // ── Expense CRUD ──────────────────────────────────────────────────────────────
-function openExpenseModal() {
-    expForm.value = { amount: '', date: todayStr, category: props.categories[0] ?? '', description: '' }
+function openExpenseModal(exp = null) {
+    editingExpenseId.value = exp?.id ?? null
+    expForm.value = exp
+        ? {
+            amount: Number(exp.amount),
+            date: String(exp.date).slice(0, 10),
+            category: exp.category ?? props.categories[0] ?? '',
+            description: exp.description ?? '',
+        }
+        : { amount: '', date: todayStr, category: props.categories[0] ?? '', description: '' }
     formError.value = ''
     expenseModal.value = true
 }
@@ -328,12 +500,13 @@ async function saveExpense() {
     }
     saving.value = true
     try {
-        const resp = await apiFetch('/finances/expenses', 'POST', expForm.value)
+        const id = editingExpenseId.value
+        const resp = await apiFetch(id ? `/finances/expenses/${id}` : '/finances/expenses', id ? 'PUT' : 'POST', expForm.value)
         const data = await resp.json()
         if (data.success) {
-            expenseList.value.unshift(data.expense)
-            recalcByCat()
             expenseModal.value = false
+            editingExpenseId.value = null
+            apply()
         } else {
             formError.value = data.message ?? 'Ошибка'
         }
@@ -346,15 +519,20 @@ async function deleteExpense(exp) {
     if (!confirm('Удалить расход?')) return
     const resp = await apiFetch(`/finances/expenses/${exp.id}`, 'DELETE')
     const data = await resp.json()
-    if (data.success) {
-        expenseList.value = expenseList.value.filter(e => e.id !== exp.id)
-        recalcByCat()
-    }
+    if (data.success) apply()
 }
 
 // ── Income CRUD ────────────────────────────────────────────────────────────────
-function openIncomeModal() {
-    incForm.value = { amount: '', date: todayStr, source: '', description: '' }
+function openIncomeModal(inc = null) {
+    editingIncomeId.value = inc?.id ?? null
+    incForm.value = inc
+        ? {
+            amount: Number(inc.amount),
+            date: String(inc.date).slice(0, 10),
+            source: inc.source ?? '',
+            description: inc.description ?? '',
+        }
+        : { amount: '', date: todayStr, source: '', description: '' }
     formError.value = ''
     incomeModal.value = true
 }
@@ -367,11 +545,13 @@ async function saveIncome() {
     }
     saving.value = true
     try {
-        const resp = await apiFetch('/finances/income', 'POST', incForm.value)
+        const id = editingIncomeId.value
+        const resp = await apiFetch(id ? `/finances/income/${id}` : '/finances/income', id ? 'PUT' : 'POST', incForm.value)
         const data = await resp.json()
         if (data.success) {
-            incomeListData.value.unshift(data.income)
             incomeModal.value = false
+            editingIncomeId.value = null
+            apply()
         } else {
             formError.value = data.message ?? 'Ошибка'
         }
@@ -384,29 +564,18 @@ async function deleteIncome(inc) {
     if (!confirm('Удалить запись о доходе?')) return
     const resp = await apiFetch(`/finances/income/${inc.id}`, 'DELETE')
     const data = await resp.json()
-    if (data.success) {
-        incomeListData.value = incomeListData.value.filter(i => i.id !== inc.id)
-    }
+    if (data.success) apply()
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-function recalcByCat() {
-    const map = {}
-    expenseList.value.forEach(e => {
-        const k = e.category ?? 'Прочее'
-        map[k] = (map[k] ?? 0) + Number(e.amount)
-    })
-    byCat.value = map
-}
-
 function fmt(value) {
     return Number(value ?? 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
 function fmtDate(dateStr) {
     if (!dateStr) return '—'
-    const d = new Date(dateStr)
-    return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`
+    const [, m, d] = String(dateStr).slice(0, 10).split('-')
+    return `${d}.${m}`
 }
 </script>
 

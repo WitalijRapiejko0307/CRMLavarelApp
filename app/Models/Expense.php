@@ -28,7 +28,7 @@ class Expense extends Model
 
     protected $casts = [
         'amount' => 'float',
-        'date'   => 'date',
+        'date'   => 'date:Y-m-d',
     ];
 
     protected static function booted(): void

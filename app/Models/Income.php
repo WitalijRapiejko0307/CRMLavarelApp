@@ -21,12 +21,18 @@ class Income extends Model
 
     protected $casts = [
         'amount' => 'float',
-        'date'   => 'date',
+        'date'   => 'date:Y-m-d',
     ];
 
     protected static function booted(): void
     {
         static::addGlobalScope(new TenantScope());
+    }
+
+    /** Доход, созданный автоматически из заказа — не редактируется вручную. */
+    public function isAutomatic(): bool
+    {
+        return $this->order_id !== null;
     }
 
     public function tenant(): BelongsTo

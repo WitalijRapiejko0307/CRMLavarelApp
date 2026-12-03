@@ -141,8 +141,10 @@ Route::get('/analytics', [AnalyticsController::class, 'index'])->name('analytics
 Route::prefix('finances')->name('finances.')->middleware('tenant.type:store')->group(function () {
     Route::get('/', [FinanceController::class, 'index'])->name('index');
     Route::post('/expenses', [FinanceController::class, 'storeExpense'])->name('expenses.store');
+    Route::put('/expenses/{expense}', [FinanceController::class, 'updateExpense'])->name('expenses.update');
     Route::delete('/expenses/{expense}', [FinanceController::class, 'destroyExpense'])->name('expenses.destroy');
     Route::post('/income', [FinanceController::class, 'storeIncome'])->name('income.store');
+    Route::put('/income/{income}', [FinanceController::class, 'updateIncome'])->name('income.update');
     Route::delete('/income/{income}', [FinanceController::class, 'destroyIncome'])->name('income.destroy');
 });
 

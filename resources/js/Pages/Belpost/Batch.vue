@@ -121,12 +121,19 @@
                             type="button"
                             class="text-red-600 hover:text-red-700 disabled:opacity-40 disabled:cursor-not-allowed"
                             :disabled="deleting || readOnly || selectedForDelete.length === 0"
-                            @click="deleteSelectedBatches"
+                            @click="deleteConfirmOpen = true"
                         >
                             {{ deleting ? 'Удаляю…' : 'Удалить выбранные' }}
                         </button>
                     </div>
                     <p v-if="deleteMessage" :class="['text-xs mb-2 whitespace-pre-line', deleteFailed ? 'text-red-600' : 'text-green-600']">{{ deleteMessage }}</p>
+                    <DeleteBatchesModal
+                        :open="deleteConfirmOpen"
+                        :batches="batchList.filter(b => selectedForDelete.includes(b.id))"
+                        :deleting="deleting"
+                        @cancel="deleteConfirmOpen = false"
+                        @confirm="deleteSelectedBatches"
+                    />
                     <ul class="space-y-2">
                         <li
                             v-for="b in batchList"
@@ -470,6 +477,7 @@ import AppLayout from '@/Layouts/AppLayout.vue'
 import PageHeader from '@/Components/PageHeader.vue'
 import AddressSearchModal from '@/Components/AddressSearchModal.vue'
 import PackingChecklist from '@/Components/PackingChecklist.vue'
+import DeleteBatchesModal from '@/Components/DeleteBatchesModal.vue'
 import { useSubscription } from '@/composables/useSubscription'
 import { useOnboarding } from '@/composables/useOnboarding'
 import { Inertia } from '@inertiajs/inertia'
@@ -532,14 +540,12 @@ const activeBatch = ref(null)
 // ── Batch deletion (admin only) ────────────────────────────────────────────
 const selectedForDelete = ref([])
 const deleting          = ref(false)
+const deleteConfirmOpen = ref(false)
 const deleteMessage     = ref('')
 const deleteFailed      = ref(false)
 
 async function deleteSelectedBatches() {
     if (readOnly.value || deleting.value || selectedForDelete.value.length === 0) return
-    const n = selectedForDelete.value.length
-    if (!confirm(`Удалить партии (${n}) на Белпочте и в CRM? Заказы вернутся в очередь «Отправить» без трек-номеров.`)) return
-
     deleting.value = true
     deleteMessage.value = ''
     try {
@@ -565,6 +571,7 @@ async function deleteSelectedBatches() {
         deleteMessage.value = e.message
     } finally {
         deleting.value = false
+        deleteConfirmOpen.value = false
     }
 }
 

@@ -208,15 +208,29 @@ class Tenant extends Model
 
     public function extendSubscription(): void
     {
-        $base = ($this->subscription_ends_at && $this->subscription_ends_at->isFuture())
-            ? $this->subscription_ends_at
-            : now();
+        $base = now();
+        $inTrial = $this->subscription_status === self::STATUS_TRIAL
+            && $this->trial_ends_at
+            && $this->trial_ends_at->isFuture();
+
+        if ($inTrial) {
+            $base = $this->trial_ends_at;
+        }
+
+        if ($this->subscription_ends_at && $this->subscription_ends_at->isFuture()
+            && $this->subscription_ends_at->gt($base)) {
+            $base = $this->subscription_ends_at;
+        }
 
         $updates = [
             'subscription_ends_at'    => $base->copy()->addMonth(),
-            'subscription_status'     => self::STATUS_ACTIVE,
             'subscription_prepaid_at' => now(),
         ];
+
+        // Во время триала статус не меняем: он перейдёт в active после окончания триала.
+        if (!$inTrial) {
+            $updates['subscription_status'] = self::STATUS_ACTIVE;
+        }
 
         if ($this->subscribed_at === null) {
             $updates['subscribed_at'] = $base;
