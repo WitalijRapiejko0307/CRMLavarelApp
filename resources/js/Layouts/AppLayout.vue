@@ -170,6 +170,7 @@
         <OnboardingChecklist />
         <OnboardingWelcomeModal />
         <FeedbackPrompt />
+        <ConfirmHost />
 
         <!-- Auto tracking notice -->
         <div
@@ -278,6 +279,7 @@ import SrIntegrationBanner from '@/Components/SrIntegrationBanner.vue'
 import TrialBanner from '@/Components/TrialBanner.vue'
 import OnboardingChecklist from '@/Components/OnboardingChecklist.vue'
 import OnboardingWelcomeModal from '@/Components/OnboardingWelcomeModal.vue'
+import ConfirmHost from '@/Components/ConfirmHost.vue'
 import FeedbackPrompt from '@/Components/FeedbackPrompt.vue'
 import MobileNav from '@/Components/MobileNav.vue'
 import NavDropdown from '@/Components/NavDropdown.vue'

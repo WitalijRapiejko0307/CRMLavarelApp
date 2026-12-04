@@ -725,6 +725,7 @@
 </template>
 
 <script setup>
+import { confirmDialog } from '@/composables/useConfirm'
 import { ref, reactive, onMounted, onBeforeUnmount, computed } from 'vue'
 import { Inertia } from '@inertiajs/inertia'
 import { usePage } from '@inertiajs/inertia-vue3'
@@ -1316,7 +1317,7 @@ async function copyWebhookSecret() {
 async function generateSecret() {
     if (!props.canEditSettings || readOnly.value) return
     if (hasWebhookSecret.value) {
-        if (!window.confirm('Старый секрет перестанет работать. Сгенерировать новый?')) {
+        if (!(await confirmDialog({ title: 'Сгенерировать новый секрет?', message: 'Старый секрет перестанет работать.', confirmText: 'Сгенерировать' }))) {
             return
         }
     }

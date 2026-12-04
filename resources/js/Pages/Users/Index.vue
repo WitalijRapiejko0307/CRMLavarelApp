@@ -169,6 +169,7 @@
 </template>
 
 <script setup>
+import { confirmDialog } from '@/composables/useConfirm'
 import { ref } from 'vue'
 import { usePage } from '@inertiajs/inertia-vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
@@ -265,7 +266,7 @@ async function saveEdit() {
 
 // ── Delete ────────────────────────────────────────────────────────────────────
 async function confirmDelete(user) {
-    if (!confirm(`Удалить пользователя «${user.name}»?`)) return
+    if (!(await confirmDialog({ title: 'Удалить пользователя?', message: `«${user.name}»`, confirmText: 'Удалить', danger: true }))) return
     const resp = await apiFetch(`/users/${user.id}`, 'DELETE')
     const data = await resp.json()
     if (data.success) {

@@ -506,6 +506,7 @@
 </template>
 
 <script setup>
+import { confirmDialog } from '@/composables/useConfirm'
 import { ref, computed, onMounted } from 'vue'
 import AppLayout from '@/Layouts/AppLayout.vue'
 import PageHeader from '@/Components/PageHeader.vue'
@@ -810,13 +811,13 @@ async function restoreVariation(v) {
 }
 
 async function deleteVariation(v) {
-    if (!confirm(`Убрать вариацию №${v.number}? Если она использовалась в заявках, она уйдёт в архив (остатки и продажи сохранятся).`)) return
+    if (!(await confirmDialog({ title: `Убрать вариацию №${v.number}?`, message: 'Если она использовалась в заявках, она уйдёт в архив (остатки и продажи сохранятся).', confirmText: 'Убрать', danger: true }))) return
     await variationRequest(`/products/${variationsProductId.value}/variations/${v.id}`, 'DELETE')
 }
 
 // ── Delete ────────────────────────────────────────────────────────────────────
 async function confirmDelete(product) {
-    if (!confirm(`Удалить товар «${product.name}»? Это действие нельзя отменить.`)) return
+    if (!(await confirmDialog({ title: 'Удалить товар?', message: `«${product.name}». Это действие нельзя отменить.`, confirmText: 'Удалить', danger: true }))) return
 
     const resp = await apiFetch(`/products/${product.id}`, 'DELETE')
     const data = await resp.json()

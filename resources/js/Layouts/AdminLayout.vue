@@ -85,6 +85,7 @@
             </header>
             <slot />
         </main>
+        <ConfirmHost />
     </div>
 </template>
 
@@ -92,6 +93,7 @@
 import { computed } from 'vue'
 import { Link, usePage } from '@inertiajs/inertia-vue3'
 import { Inertia } from '@inertiajs/inertia'
+import ConfirmHost from '@/Components/ConfirmHost.vue'
 import MobileNav from '@/Components/MobileNav.vue'
 import { useTheme } from '@/composables/useTheme'
 
