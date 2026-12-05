@@ -653,7 +653,8 @@ const trackingButtonLabel = computed(() => {
     return 'Обновить статусы'
 })
 const trackingLabel   = computed(() => {
-    const { status, checked, total } = trackingStatus.value
+    const { status, checked, total, errors } = trackingStatus.value
+    const errorsSuffix = errors > 0 ? `, ошибок: ${errors}` : ''
     if (cancellingTracking.value && total > 0) {
         return `Останавливаем: ${checked} из ${total}…`
     }
@@ -661,10 +662,10 @@ const trackingLabel   = computed(() => {
         return `Проверка: ${checked} из ${total}…`
     }
     if (status === 'cancelled' && total > 0) {
-        return `Остановлено: ${checked} из ${total}`
+        return `Остановлено: ${checked} из ${total}${errorsSuffix}`
     }
     if (status === 'done' && total > 0) {
-        return `Проверено ${checked} из ${total}`
+        return `Проверено ${checked} из ${total}${errorsSuffix}`
     }
     return null
 })
