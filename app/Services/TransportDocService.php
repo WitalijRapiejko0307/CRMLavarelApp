@@ -133,6 +133,7 @@ class TransportDocService
                 'rate'      => $rate,
                 'unit'      => trim((string) ($settings['unit'] ?? '')) ?: 'шт.',
                 'consignee' => $this->consignee($order),
+                'delivery_type' => (string) $order->delivery_type,
                 'places'    => max(1, (int) ($overrides['places'] ?? 1)),
                 'car'       => $this->pick($overrides, $settings, 'car'),
                 'trailer'   => $this->pick($overrides, $settings, 'trailer'),
@@ -279,11 +280,6 @@ class TransportDocService
         if (!in_array($order->status, (array) config('transport_docs.statuses'), true)) {
             $reasons[] = 'Статус «' . $order->status . '» — печать доступна только для «'
                 . implode('», «', (array) config('transport_docs.statuses')) . '».';
-        }
-
-        if (!in_array($order->delivery_type, (array) config('transport_docs.delivery_types'), true)) {
-            $label = Order::DELIVERY_TYPES[$order->delivery_type] ?? 'не указана';
-            $reasons[] = 'Служба доставки «' . $label . '» не поддерживается для печати ТН/ТТН.';
         }
 
         return $reasons;

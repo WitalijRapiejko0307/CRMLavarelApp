@@ -69,7 +69,7 @@ class TransportDocPrintTest extends TestCase
             ->assertJsonCount(0, 'orders');
     }
 
-    public function test_check_skips_orders_with_wrong_status_or_delivery(): void
+    public function test_check_skips_orders_with_wrong_status_any_delivery(): void
     {
         $user = $this->createUser('admin');
         $this->fillSettings($user->tenant_id);
@@ -83,9 +83,10 @@ class TransportDocPrintTest extends TestCase
             'type' => 'tn',
             'ids'  => [$good->id, $status->id, $courier->id, $broken->id],
         ])->assertOk()
-          ->assertJsonCount(1, 'orders')
-          ->assertJsonCount(3, 'problems')
-          ->assertJsonPath('orders.0.id', $good->id);
+          ->assertJsonCount(2, 'orders')
+          ->assertJsonCount(2, 'problems')
+          ->assertJsonPath('orders.0.id', $good->id)
+          ->assertJsonPath('orders.1.id', $courier->id);
     }
 
     public function test_pdf_is_generated_and_logged(): void

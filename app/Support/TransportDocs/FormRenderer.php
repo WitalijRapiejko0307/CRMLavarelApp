@@ -272,7 +272,7 @@ class FormRenderer
         $put('date_month', self::MONTHS[(int) $date->format('n')], ['align' => 'C']);
         $put('date_year', $date->format('y'), ['align' => 'C']);
 
-        if ($type === 'tn') {
+        if ($type === 'tn' && in_array($doc['delivery_type'] ?? null, (array) config('transport_docs.postal_delivery_types'), true)) {
             $put('accepted', 'Почтовое отправление', ['align' => 'C']);
         }
 
