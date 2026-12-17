@@ -16,8 +16,10 @@ use App\Services\BelpostLabelService;
 use App\Services\BelpostPartialReceiptOpisService;
 use App\Services\BelpostService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
@@ -207,7 +209,20 @@ class BelpostController extends Controller
             ], 422);
         }
 
+        // One item creation / reconcile at a time per batch (double click, two operators, retries).
+        $lock = Cache::lock('belpost-batch:' . $batch->id, 90);
         try {
+            $lock->block(45);
+        } catch (LockTimeoutException $e) {
+            return response()->json([
+                'success'       => false,
+                'error'         => 'in_progress',
+                'error_message' => 'Партия сейчас обрабатывается, повторите через несколько секунд',
+            ], 409);
+        }
+
+        try {
+            $order->refresh();
             $service = new BelpostService(Auth::user()->tenant_id);
             $result  = $service->createItem($batch, $order, $request->input('belpost_address_id'));
 
@@ -222,6 +237,8 @@ class BelpostController extends Controller
                 'error'         => 'exception',
                 'error_message' => $e->getMessage(),
             ], 422);
+        } finally {
+            $lock->release();
         }
     }
 
@@ -282,8 +299,27 @@ class BelpostController extends Controller
             ], 422);
         }
 
+        $lock = Cache::lock('belpost-batch:' . $batch->id, 90);
         try {
-            $service      = new BelpostService(Auth::user()->tenant_id);
+            $lock->block(45);
+        } catch (LockTimeoutException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Партия сейчас обрабатывается, повторите через несколько секунд',
+            ], 409);
+        }
+
+        try {
+            $service = new BelpostService(Auth::user()->tenant_id);
+
+            // Safety net: drop our own leftover items so they never get into the formed batch.
+            $reconcile = ['deleted' => 0, 'foreign' => []];
+            try {
+                $reconcile = $service->reconcileBatch($batch);
+            } catch (\Throwable $e) {
+                Log::warning('BelpostController::commit reconcile failed', ['batch_id' => $batch->id, 'error' => $e->getMessage()]);
+            }
+
             $service->commitActiveList($batch);
 
             $batch->update([
@@ -295,6 +331,8 @@ class BelpostController extends Controller
                 'success'           => true,
                 'belpost_committed' => true,
                 'message'           => 'Партия сформирована на Белпочте',
+                'removed_duplicates' => $reconcile['deleted'],
+                'foreign_items'     => $reconcile['foreign'],
             ]);
         } catch (\Throwable $e) {
             Log::error('BelpostController::commit error', ['batch_id' => $batch->id, 'error' => $e->getMessage()]);
@@ -302,6 +340,8 @@ class BelpostController extends Controller
                 'success' => false,
                 'message' => 'Ошибка commit: ' . $e->getMessage(),
             ], 422);
+        } finally {
+            $lock->release();
         }
     }
 

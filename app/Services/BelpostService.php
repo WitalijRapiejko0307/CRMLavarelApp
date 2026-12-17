@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\BelpostItemLog;
 use App\Models\MailBatch;
 use App\Models\Order;
 use App\Models\Product;
@@ -18,6 +19,8 @@ class BelpostService
     private const ITEM_V2          = '/api/v2/batch-mailing/list/{id}/item';
     private const COMMIT_V2        = '/api/v2/batch-mailing/list/{id}/commit';
     private const DELETE_V2        = '/api/v2/batch-mailing/list-delete';
+    private const LIST_ITEMS_V2    = '/api/v2/batch-mailing/list/{id}/item';
+    private const DELETE_ITEMS_V2  = '/api/v2/batch-mailing/list/{id}/item/batch-delete';
 
     private string $authToken;
     private string $elc;
@@ -104,6 +107,21 @@ class BelpostService
     public function createItem(MailBatch $batch, Order $order, ?string $belpostAddressId = null): array
     {
         $batch->refresh();
+
+        // Idempotency: this order already has an item in this batch — a second POST would issue a new barcode.
+        if (filled($order->track_number) && (int) $order->mail_batch_id === (int) $batch->id) {
+            return ['success' => true, 'track_number' => $order->track_number, 'error' => null, 'error_message' => null, 'already_done' => true];
+        }
+
+        // A previous request may have ended with an unknown outcome (timeout) — clean up our own leftovers first.
+        if (BelpostItemLog::withoutGlobalScopes()->where('mail_batch_id', $batch->id)
+            ->whereIn('status', [BelpostItemLog::PENDING, BelpostItemLog::DELETE_FAILED])->exists()) {
+            try {
+                $this->reconcileBatch($batch);
+            } catch (\Throwable $e) {
+                Log::warning('BelpostService::createItem reconcile failed', ['batch_id' => $batch->id, 'error' => $e->getMessage()]);
+            }
+        }
 
         // ── 1. Address resolution ──
         // Priority: explicit param → persisted on order → autoResolve
@@ -266,13 +284,25 @@ class BelpostService
             ],
         ];
 
-        // ── 7. POST to Belpost ──
+        // ── 7. POST to Belpost (journal first: if the response is lost we still know we may own an item) ──
+        $log = BelpostItemLog::withoutGlobalScopes()->create([
+            'tenant_id'     => $this->tenantId,
+            'mail_batch_id' => $batch->id,
+            'order_id'      => $order->id,
+            'status'        => BelpostItemLog::PENDING,
+            'phone'         => $this->digits($payload['recipient_contact_widget_data']['person']['phone'] ?? ''),
+            'last_name'     => mb_strtolower((string) $lastName),
+            'weight'        => $fullWeight,
+        ]);
+
         $url = self::API_BASE . str_replace('{id}', $batch->batch_id, self::ITEM_V2);
+        // Timeout / connection error propagates: the journal row stays «pending» (unknown outcome).
         $response = Http::timeout(30)
             ->withHeaders($this->headers())
             ->post($url, $payload);
 
         if (!$response->successful()) {
+            $log->update(['status' => BelpostItemLog::FAILED, 'error' => mb_substr($response->body(), 0, 500)]);
             $body   = $response->body();
             $detail = $this->extractErrorDetail($body);
             Log::warning('BelpostService::createItem HTTP error', [
@@ -301,6 +331,11 @@ class BelpostService
         /** @var AddressService $addressService */
         $addressService = app(AddressService::class);
 
+        $log->update([
+            'belpost_item_id' => ($obj['id'] ?? null) !== null ? (string) $obj['id'] : null,
+            's10code'         => $s10code ?: null,
+        ]);
+
         $addressComplete = $s10code && $addr && $respCity && ($isPosteRestante || $respStreet);
 
         if ($addressComplete) {
@@ -328,6 +363,8 @@ class BelpostService
                     'belpost_mailing_item_id' => $itemId !== '' ? $itemId : null,
                 ]);
 
+                $log->update(['status' => BelpostItemLog::LINKED]);
+
                 Log::info('BelpostService::createItem success', [
                     'order_id'     => $order->id,
                     'track_number' => $s10code,
@@ -337,6 +374,8 @@ class BelpostService
                 return ['success' => true, 'track_number' => $s10code, 'error' => null, 'error_message' => null];
             }
 
+            $this->discardCreatedItem($batch, $log, 'address_mismatch');
+
             // Address mismatch (poste restante: never solely because street is empty / «До востребования»)
             return [
                 'success'       => false,
@@ -345,6 +384,8 @@ class BelpostService
                 'error_message' => "Белпочта вернула другой адрес: {$respCity}, {$respStreet}",
             ];
         }
+
+        $this->discardCreatedItem($batch, $log, 'invalid_response');
 
         return [
             'success'       => false,
@@ -400,6 +441,185 @@ class BelpostService
         }
 
         $this->throwApiError('deleteList', $response);
+    }
+
+    // ─── Item journal: delete / list / reconcile ─────────────────────────────
+
+    /**
+     * Delete items of a batch on Belpost: POST /api/v2/batch-mailing/list/{id}/item/batch-delete {"ids":[...]} → 204.
+     *
+     * @param  array<int|string> $itemIds
+     * @throws \RuntimeException
+     */
+    public function deleteItems(MailBatch $batch, array $itemIds): void
+    {
+        $ids = array_values(array_map(fn ($i) => ctype_digit((string) $i) ? (int) $i : $i, $itemIds));
+        if ($ids === []) {
+            return;
+        }
+
+        $url      = self::API_BASE . str_replace('{id}', $batch->batch_id, self::DELETE_ITEMS_V2);
+        $response = Http::timeout(30)->withHeaders($this->headers())->post($url, ['ids' => $ids]);
+
+        if (!$response->successful()) {
+            $this->throwApiError('deleteItems', $response);
+        }
+    }
+
+    /**
+     * All items currently in the batch on Belpost: GET /api/v2/batch-mailing/list/{id}/item.
+     *
+     * @return array<int, array>  raw items (keys used: id, s10code, recipient_contact_widget_data.person)
+     * @throws \RuntimeException
+     */
+    public function listItems(MailBatch $batch): array
+    {
+        $url   = self::API_BASE . str_replace('{id}', $batch->batch_id, self::LIST_ITEMS_V2);
+        $items = [];
+
+        for ($page = 1; $page <= 50; $page++) {
+            $response = Http::timeout(30)->withHeaders($this->headers())->get($url, ['page' => $page, 'perPage' => 100, 'per_page' => 100]);
+            if (!$response->successful()) {
+                $this->throwApiError('listItems', $response);
+            }
+
+            $json  = $response->json();
+            $chunk = is_array($json) ? ($json['data'] ?? $json) : [];
+            $chunk = array_values(array_filter($chunk, 'is_array'));
+            foreach ($chunk as $it) {
+                $items[(string) ($it['id'] ?? spl_object_id((object) $it))] = $it;
+            }
+
+            $last = is_array($json) ? ($json['meta']['last_page'] ?? $json['last_page'] ?? null) : null;
+            if ($chunk === [] || $last === null || $page >= (int) $last) {
+                break;
+            }
+        }
+
+        return array_values($items);
+    }
+
+    /**
+     * Compare the Belpost batch with CRM. CRM is the source of truth:
+     *  - item is legit when its s10code equals track_number of an order linked to this batch;
+     *  - an unlinked item that is OUR own (in the journal by id / s10code, or matching a pending
+     *    journal fingerprint after a lost response) is deleted;
+     *  - any other unlinked item is foreign (e.g. added by hand in the cabinet) — never touched, only reported.
+     *
+     * Call under the batch lock (no item creation may run concurrently).
+     *
+     * @return array{deleted: int, foreign: array<int, array{id: string, s10code: string, recipient: string}>}
+     * @throws \RuntimeException
+     */
+    public function reconcileBatch(MailBatch $batch): array
+    {
+        $items = $this->listItems($batch);
+
+        $linkedCodes = Order::withoutGlobalScopes()
+            ->where('mail_batch_id', $batch->id)
+            ->whereNotNull('track_number')
+            ->pluck('track_number')
+            ->map(fn ($c) => (string) $c)
+            ->all();
+
+        $logs = BelpostItemLog::withoutGlobalScopes()
+            ->where('mail_batch_id', $batch->id)
+            ->whereIn('status', [BelpostItemLog::PENDING, BelpostItemLog::DELETE_FAILED, BelpostItemLog::LINKED])
+            ->get();
+
+        $deleted = 0;
+        $foreign = [];
+        $matchedLogIds = [];
+
+        foreach ($items as $it) {
+            $id   = (string) ($it['id'] ?? '');
+            $code = (string) ($it['s10code'] ?? '');
+            if ($id === '' || ($code !== '' && in_array($code, $linkedCodes, true))) {
+                continue; // legit
+            }
+
+            $person = $it['recipient_contact_widget_data']['person'] ?? [];
+            $phone  = $this->digits($person['phone'] ?? '');
+            $last   = mb_strtolower((string) ($person['last_name'] ?? ''));
+
+            $own = $logs->first(function (BelpostItemLog $l) use ($id, $code, $phone, $last, $it, $matchedLogIds) {
+                if (in_array($l->id, $matchedLogIds, true) || $l->status === BelpostItemLog::LINKED) {
+                    return false;
+                }
+                if ($l->belpost_item_id !== null && $l->belpost_item_id === $id) {
+                    return true;
+                }
+                if ($l->s10code !== null && $code !== '' && $l->s10code === $code) {
+                    return true;
+                }
+
+                // Lost response: no id recorded — recognise by the request fingerprint
+                return $l->status === BelpostItemLog::PENDING
+                    && $l->belpost_item_id === null
+                    && $l->phone && $l->phone === $phone
+                    && $l->last_name && $l->last_name === $last
+                    && ($l->weight === null || !isset($it['weight']) || (int) $it['weight'] === (int) $l->weight);
+            });
+
+            if (!$own) {
+                $foreign[] = [
+                    'id'        => $id,
+                    's10code'   => $code,
+                    'recipient' => trim(($person['last_name'] ?? '') . ' ' . ($person['first_name'] ?? '')),
+                ];
+                continue;
+            }
+
+            try {
+                $this->deleteItems($batch, [$id]);
+                $own->update(['status' => BelpostItemLog::DELETED, 'belpost_item_id' => $id, 's10code' => $code ?: $own->s10code]);
+                $deleted++;
+            } catch (\Throwable $e) {
+                $own->update(['status' => BelpostItemLog::DELETE_FAILED, 'belpost_item_id' => $id, 'error' => mb_substr($e->getMessage(), 0, 500)]);
+                Log::warning('BelpostService::reconcileBatch delete failed', ['batch_id' => $batch->id, 'item_id' => $id, 'error' => $e->getMessage()]);
+            }
+            $matchedLogIds[] = $own->id;
+        }
+
+        // Pending rows with nothing found in Belpost: the POST never created an item.
+        BelpostItemLog::withoutGlobalScopes()
+            ->where('mail_batch_id', $batch->id)
+            ->where('status', BelpostItemLog::PENDING)
+            ->whereNotIn('id', $matchedLogIds)
+            ->where('updated_at', '<', now()->subMinute())
+            ->update(['status' => BelpostItemLog::FAILED, 'error' => 'not found in Belpost on reconcile']);
+
+        if ($deleted > 0 || $foreign) {
+            Log::info('BelpostService::reconcileBatch', ['batch_id' => $batch->id, 'deleted' => $deleted, 'foreign' => count($foreign)]);
+        }
+
+        return ['deleted' => $deleted, 'foreign' => $foreign];
+    }
+
+    /**
+     * Item was created on Belpost but CRM rejected it — remove it so the user does not get an invisible blank.
+     * On failure the journal row stays «delete_failed» and is retried by reconcileBatch().
+     */
+    private function discardCreatedItem(MailBatch $batch, BelpostItemLog $log, string $reason): void
+    {
+        $itemId = $log->belpost_item_id;
+        if ($itemId === null || $itemId === '') {
+            $log->update(['status' => BelpostItemLog::FAILED, 'error' => $reason]);
+            return;
+        }
+
+        try {
+            $this->deleteItems($batch, [$itemId]);
+            $log->update(['status' => BelpostItemLog::DELETED, 'error' => $reason]);
+        } catch (\Throwable $e) {
+            $log->update(['status' => BelpostItemLog::DELETE_FAILED, 'error' => mb_substr($reason . ': ' . $e->getMessage(), 0, 500)]);
+            Log::warning('BelpostService::discardCreatedItem failed', ['batch_id' => $batch->id, 'item_id' => $itemId, 'error' => $e->getMessage()]);
+        }
+    }
+
+    private function digits(?string $v): string
+    {
+        return preg_replace('/\D+/', '', (string) $v) ?? '';
     }
 
     // ─── Private helpers ──────────────────────────────────────────────────────
