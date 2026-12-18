@@ -303,7 +303,13 @@
                                                 <span v-if="results[order.id].success" class="text-xs text-green-600 dark:text-green-400 font-mono font-medium">
                                                     ✓ {{ results[order.id].track_number }}
                                                 </span>
-                                                <span v-else class="text-xs text-red-500 leading-tight">
+                                                <span
+                                                    v-if="results[order.id].success && results[order.id].address_warning"
+                                                    class="block text-xs text-amber-600 dark:text-amber-400 leading-tight"
+                                                >
+                                                    ⚠ {{ results[order.id].address_warning }}
+                                                </span>
+                                                <span v-if="!results[order.id].success" class="text-xs text-red-500 leading-tight">
                                                     {{ errorLabel(results[order.id].error) }}
                                                     <span
                                                         v-if="results[order.id].error_message"
@@ -349,7 +355,7 @@
                             v-if="!activeBatch.belpost_committed && activeBatchOrders.length > 0"
                             class="text-xs text-muted mb-4"
                         >
-                            Убрать из партии CRM; отправление на Белпочте может остаться.
+                            «Убрать» удаляет бланк и в CRM, и в кабинете Белпочты; заказ вернётся в «Отправить».
                         </p>
                         <p v-if="removeError" class="text-xs text-red-600 mb-3">{{ removeError }}</p>
 
@@ -386,6 +392,12 @@
                                         </td>
                                         <td class="py-2 text-xs text-green-600 dark:text-green-400 font-mono font-medium">
                                             {{ order.track_number ?? '—' }}
+                                            <span
+                                                v-if="results[order.id]?.address_warning"
+                                                class="block font-sans font-normal text-amber-600 dark:text-amber-400"
+                                            >
+                                                ⚠ {{ results[order.id].address_warning }}
+                                            </span>
                                         </td>
                                         <td class="py-2 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
                                             {{ formatDate(order.status_changed_at) }}
@@ -940,10 +952,11 @@ async function removeFromBatch(order) {
         const data = await resp.json()
 
         if (data.success) {
+            // Forget the old processing result (track, warning): the order is back in the queue and must be processable again
+            const { [order.id]: _removed, ...restResults } = results.value
+            results.value = restResults
             dropFromBatchOrders(order.id)
-            if (!order.track_number) {
-                Inertia.reload({ only: ['eligibleOrders', 'batchOrders'], preserveScroll: true })
-            }
+            Inertia.reload({ only: ['eligibleOrders', 'batchOrders'], preserveScroll: true })
         } else {
             removeError.value = data.message ?? 'Ошибка'
         }

@@ -6,6 +6,7 @@ use App\Exceptions\BelpostLabelException;
 use App\Models\BelpostLabelLog;
 use App\Models\MailBatch;
 use App\Models\Order;
+use App\Models\OrderStatusHistory;
 use App\Models\Product;
 use App\Models\TenantSetting;
 use App\Rules\BelarusPhone;
@@ -28,6 +29,8 @@ use RuntimeException;
 
 class BelpostController extends Controller
 {
+    private const REMOVED_NOTE = 'Бланк удалён из партии Белпочты: заказ возвращён на оформление';
+
     public function __construct()
     {
         $this->middleware(['auth', 'tenant', 'tenant.writable']);
@@ -149,20 +152,67 @@ class BelpostController extends Controller
             ], 404);
         }
 
+        $payload = ['mail_batch_id' => null];
+
         if (filled($order->track_number)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Заказ уже оформлен на Белпочте',
-            ], 422);
+            // Tracked order: the blank exists in the Belpost cabinet — delete it there first, then release in CRM.
+            $lock = Cache::lock('belpost-batch:' . $batch->id, 90);
+            try {
+                $lock->block(45);
+            } catch (LockTimeoutException $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Партия сейчас обрабатывается, повторите через несколько секунд',
+                ], 409);
+            }
+
+            try {
+                $order->refresh();
+                if (filled($order->track_number)) {
+                    (new BelpostService(Auth::user()->tenant_id))->deleteOrderItem($batch, $order);
+                }
+            } catch (\Throwable $e) {
+                Log::error('BelpostController::removeOrder belpost delete failed', [
+                    'batch_id' => $batch->id, 'order_id' => $order->id, 'error' => $e->getMessage(),
+                ]);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Не удалось удалить бланк на Белпочте: ' . $e->getMessage(),
+                ], 422);
+            } finally {
+                $lock->release();
+            }
+
+            $payload['track_number']                    = null;
+            $payload['belpost_mailing_item_id']         = null;
+            $payload['belpost_partial_receipt_complete'] = false;
         }
 
-        $payload = ['mail_batch_id' => null];
+        $wasTracked = array_key_exists('track_number', $payload);
+        $unchanged  = $order->status !== 'Оформлен';
 
         if ($order->status === 'Оформлен') {
             $payload['status'] = 'Отправить';
         }
 
+        if ($wasTracked) {
+            $order->statusChangeNote = self::REMOVED_NOTE;
+        }
+
         $order->update($payload);
+
+        // The observer writes history only on a status change; keep a record of the removal anyway.
+        if ($wasTracked && $unchanged) {
+            OrderStatusHistory::create([
+                'order_id'    => $order->id,
+                'from_status' => $order->status,
+                'to_status'   => $order->status,
+                'user_id'     => Auth::id(),
+                'created_at'  => now(),
+                'note'        => self::REMOVED_NOTE,
+            ]);
+        }
+        $order->statusChangeNote = null;
 
         return response()->json(['success' => true]);
     }

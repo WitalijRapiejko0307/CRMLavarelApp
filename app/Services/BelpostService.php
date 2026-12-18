@@ -338,51 +338,58 @@ class BelpostService
 
         $addressComplete = $s10code && $addr && $respCity && ($isPosteRestante || $respStreet);
 
-        if ($addressComplete) {
-            $sheetPostcode = $addressService->extractPostcodeFromCity((string) ($order->city ?? ''));
-            $cityMatches = $isPosteRestante
-                ? (
-                    ($respAddressId !== '' && $respAddressId === (string) $addressId)
-                    || ($sheetPostcode && $respPostcode === $sheetPostcode)
-                    || $addressService->addressPartsMatch((string) ($order->city ?? ''), $respCity)
-                    || ($resolvedItem && $addressService->addressPartsMatch((string) ($resolvedItem['city'] ?? ''), $respCity))
-                )
-                : $addressService->addressPartsMatch((string) ($order->city ?? ''), $respCity);
-            $streetMatches = $isPosteRestante
-                || $addressService->addressPartsMatch((string) ($order->street ?? ''), $respStreet);
+        if ($s10code) {
+            // The item exists on Belpost with a barcode: always record it in CRM (never leave an invisible blank).
+            // An address that differs from the order is only a warning — the address id was sent by CRM itself,
+            // so a mismatch is almost always a string-format difference, not a substituted address.
+            $addressWarning = null;
 
-            if ($cityMatches && $streetMatches) {
-                $itemId = (string) ($obj['id'] ?? '');
+            if ($addressComplete) {
+                $sheetPostcode = $addressService->extractPostcodeFromCity((string) ($order->city ?? ''));
+                $cityMatches = $isPosteRestante
+                    ? (
+                        ($respAddressId !== '' && $respAddressId === (string) $addressId)
+                        || ($sheetPostcode && $respPostcode === $sheetPostcode)
+                        || $addressService->addressPartsMatch((string) ($order->city ?? ''), $respCity)
+                        || ($resolvedItem && $addressService->addressPartsMatch((string) ($resolvedItem['city'] ?? ''), $respCity))
+                    )
+                    : $addressService->addressPartsMatch((string) ($order->city ?? ''), $respCity);
+                $streetMatches = $isPosteRestante
+                    || $addressService->addressPartsMatch((string) ($order->street ?? ''), $respStreet);
 
-                // ── 9. Update order ──
-                $order->update([
-                    'status'                  => 'Оформлен',
-                    'status_changed_at'       => now(),
-                    'track_number'            => $s10code,
-                    'mail_batch_id'           => $batch->id,
-                    'belpost_mailing_item_id' => $itemId !== '' ? $itemId : null,
-                ]);
-
-                $log->update(['status' => BelpostItemLog::LINKED]);
-
-                Log::info('BelpostService::createItem success', [
-                    'order_id'     => $order->id,
-                    'track_number' => $s10code,
-                    'item_id'      => $obj['id'] ?? null,
-                ]);
-
-                return ['success' => true, 'track_number' => $s10code, 'error' => null, 'error_message' => null];
+                if (!($cityMatches && $streetMatches)) {
+                    $addressWarning = "Белпочта вернула другой адрес: {$respCity}, {$respStreet}. Проверьте адрес в кабинете Белпочты";
+                }
+            } else {
+                $addressWarning = 'Белпочта вернула неполный адрес. Проверьте адрес в кабинете Белпочты';
             }
 
-            $this->discardCreatedItem($batch, $log, 'address_mismatch');
+            $itemId = (string) ($obj['id'] ?? '');
 
-            // Address mismatch (poste restante: never solely because street is empty / «До востребования»)
-            return [
-                'success'       => false,
-                'track_number'  => null,
-                'error'         => 'address_mismatch',
-                'error_message' => "Белпочта вернула другой адрес: {$respCity}, {$respStreet}",
-            ];
+            // ── 9. Update order ──
+            $order->update([
+                'status'                  => 'Оформлен',
+                'status_changed_at'       => now(),
+                'track_number'            => $s10code,
+                'mail_batch_id'           => $batch->id,
+                'belpost_mailing_item_id' => $itemId !== '' ? $itemId : null,
+            ]);
+
+            $log->update(['status' => BelpostItemLog::LINKED]);
+
+            Log::info('BelpostService::createItem success', [
+                'order_id'        => $order->id,
+                'track_number'    => $s10code,
+                'item_id'         => $obj['id'] ?? null,
+                'address_warning' => $addressWarning,
+            ]);
+
+            $result = ['success' => true, 'track_number' => $s10code, 'error' => null, 'error_message' => null];
+            if ($addressWarning !== null) {
+                $result['address_warning'] = $addressWarning;
+            }
+
+            return $result;
         }
 
         $this->discardCreatedItem($batch, $log, 'invalid_response');
@@ -594,6 +601,60 @@ class BelpostService
         }
 
         return ['deleted' => $deleted, 'foreign' => $foreign];
+    }
+
+    /**
+     * Delete the Belpost item of a tracked order (user removes a blank in CRM = removes it in the Belpost cabinet).
+     * Item id: order.belpost_mailing_item_id, else found in the batch by s10code == track_number.
+     * Item already absent on Belpost counts as deleted.
+     *
+     * @throws \RuntimeException when Belpost refuses or on API error (CRM must then keep the order untouched)
+     */
+    public function deleteOrderItem(MailBatch $batch, Order $order): void
+    {
+        $itemId = $order->belpost_mailing_item_id ?: null;
+        $code   = (string) $order->track_number;
+
+        if ($itemId === null && $code !== '') {
+            foreach ($this->listItems($batch) as $it) {
+                if ((string) ($it['s10code'] ?? '') === $code) {
+                    $itemId = (string) $it['id'];
+                    break;
+                }
+            }
+        }
+
+        if ($itemId !== null) {
+            try {
+                $this->deleteItems($batch, [$itemId]);
+            } catch (\RuntimeException $e) {
+                // Item may be already gone on Belpost — then CRM can release the order
+                $stillThere = false;
+                foreach ($this->listItems($batch) as $it) {
+                    if ((string) ($it['id'] ?? '') === (string) $itemId) {
+                        $stillThere = true;
+                        break;
+                    }
+                }
+                if ($stillThere) {
+                    throw $e;
+                }
+            }
+        }
+
+        BelpostItemLog::withoutGlobalScopes()
+            ->where('mail_batch_id', $batch->id)
+            ->where(function ($q) use ($itemId, $code, $order) {
+                $q->where('order_id', $order->id);
+                if ($itemId !== null) {
+                    $q->orWhere('belpost_item_id', (string) $itemId);
+                }
+                if ($code !== '') {
+                    $q->orWhere('s10code', $code);
+                }
+            })
+            ->where('status', BelpostItemLog::LINKED)
+            ->update(['status' => BelpostItemLog::DELETED, 'error' => 'removed by user']);
     }
 
     /**

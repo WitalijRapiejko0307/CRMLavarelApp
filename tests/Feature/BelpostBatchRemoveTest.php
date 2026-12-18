@@ -96,23 +96,72 @@ class BelpostBatchRemoveTest extends TestCase
             );
     }
 
-    public function test_remove_draft_order_with_track_returns_422_and_keeps_batch(): void
+    public function test_remove_tracked_order_deletes_item_on_belpost_and_releases_order(): void
     {
         $user  = $this->createStoreAdmin();
-        $batch = $this->createDraftBatch($user);
+        $batch = $this->createDraftBatch($user, ['batch_id' => '1397420']);
         $order = $this->createBatchOrder($user, $batch, [
-            'track_number' => 'BY123456789BY',
-            'status'       => 'Оформлен',
+            'track_number' => 'BY123456789BY', 'status' => 'Оформлен', 'belpost_mailing_item_id' => '8682645',
+        ]);
+        \App\Models\BelpostItemLog::create([
+            'tenant_id' => $user->tenant_id, 'mail_batch_id' => $batch->id, 'order_id' => $order->id,
+            'belpost_item_id' => '8682645', 's10code' => 'BY123456789BY', 'status' => \App\Models\BelpostItemLog::LINKED,
+        ]);
+        \Illuminate\Support\Facades\Http::fake(['*/item/batch-delete' => \Illuminate\Support\Facades\Http::response('', 204)]);
+
+        $this->actingAs($user)
+            ->postJson("/belpost/batches/{$batch->id}/items/{$order->id}/remove")
+            ->assertOk()->assertJson(['success' => true]);
+
+        \Illuminate\Support\Facades\Http::assertSent(fn ($r) => str_ends_with($r->url(), '/1397420/item/batch-delete') && $r['ids'] === [8682645]);
+        $order->refresh();
+        $this->assertNull($order->mail_batch_id);
+        $this->assertNull($order->track_number);
+        $this->assertNull($order->belpost_mailing_item_id);
+        $this->assertSame('Отправить', $order->status);
+        $this->assertSame(\App\Models\BelpostItemLog::DELETED, \App\Models\BelpostItemLog::first()->status);
+
+        $history = \App\Models\OrderStatusHistory::where('order_id', $order->id)->latest('id')->first();
+        $this->assertNotNull($history);
+        $this->assertSame('Отправить', $history->to_status);
+        $this->assertStringContainsString('Бланк удалён из партии Белпочты', (string) $history->note);
+    }
+
+    public function test_remove_tracked_order_without_item_id_finds_item_by_track(): void
+    {
+        $user  = $this->createStoreAdmin();
+        $batch = $this->createDraftBatch($user, ['batch_id' => '1397420']);
+        $order = $this->createBatchOrder($user, $batch, ['track_number' => 'BY123456789BY', 'status' => 'Оформлен']);
+        \Illuminate\Support\Facades\Http::fake([
+            '*/item/batch-delete' => \Illuminate\Support\Facades\Http::response('', 204),
+            '*/item*' => \Illuminate\Support\Facades\Http::response(['data' => [
+                ['id' => 11, 's10code' => 'OTHER1BY'], ['id' => 12, 's10code' => 'BY123456789BY'],
+            ], 'meta' => ['last_page' => 1]], 200),
         ]);
 
-        $response = $this->actingAs($user)
-            ->postJson("/belpost/batches/{$batch->id}/items/{$order->id}/remove");
+        $this->actingAs($user)
+            ->postJson("/belpost/batches/{$batch->id}/items/{$order->id}/remove")
+            ->assertOk();
 
-        $response->assertStatus(422)
-            ->assertJson([
-                'success' => false,
-                'message' => 'Заказ уже оформлен на Белпочте',
-            ]);
+        \Illuminate\Support\Facades\Http::assertSent(fn ($r) => str_ends_with($r->url(), '/item/batch-delete') && $r['ids'] === [12]);
+        $this->assertNull($order->fresh()->track_number);
+    }
+
+    public function test_remove_tracked_order_keeps_crm_state_when_belpost_refuses(): void
+    {
+        $user  = $this->createStoreAdmin();
+        $batch = $this->createDraftBatch($user, ['batch_id' => '1397420']);
+        $order = $this->createBatchOrder($user, $batch, [
+            'track_number' => 'BY123456789BY', 'status' => 'Оформлен', 'belpost_mailing_item_id' => '8682645',
+        ]);
+        \Illuminate\Support\Facades\Http::fake([
+            '*/item/batch-delete' => \Illuminate\Support\Facades\Http::response(['message' => 'locked'], 422),
+            '*/item*' => \Illuminate\Support\Facades\Http::response(['data' => [['id' => 8682645, 's10code' => 'BY123456789BY']], 'meta' => ['last_page' => 1]], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson("/belpost/batches/{$batch->id}/items/{$order->id}/remove")
+            ->assertStatus(422)->assertJson(['success' => false]);
 
         $order->refresh();
         $this->assertSame($batch->id, $order->mail_batch_id);

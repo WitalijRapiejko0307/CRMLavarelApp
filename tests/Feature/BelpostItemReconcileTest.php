@@ -147,7 +147,7 @@ class BelpostItemReconcileTest extends TestCase
         ];
     }
 
-    public function test_rejected_item_is_deleted_on_belpost_and_logged(): void
+    public function test_address_mismatch_keeps_item_records_track_and_returns_warning(): void
     {
         [$t, $batch] = $this->setup3();
         $order = $this->flowOrder($t, $batch);
@@ -159,13 +159,61 @@ class BelpostItemReconcileTest extends TestCase
 
         $r = (new BelpostService($t->id))->createItem($batch, $order);
 
+        $this->assertTrue($r['success']);
+        $this->assertSame('PC777BY', $r['track_number']);
+        $this->assertStringContainsString('Гомель', $r['address_warning']);
+        Http::assertNotSent(fn ($req) => str_ends_with($req->url(), '/item/batch-delete'));
+
+        $order->refresh();
+        $this->assertSame('PC777BY', $order->track_number);
+        $this->assertSame('Оформлен', $order->status);
+        $this->assertSame($batch->id, $order->mail_batch_id);
+        $this->assertSame('77', $order->belpost_mailing_item_id);
+        $this->assertSame(BelpostItemLog::LINKED, BelpostItemLog::first()->status);
+
+        // retry must not create a second item
+        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::fake();
+        $again = (new BelpostService($t->id))->createItem($batch, $order->fresh());
+        $this->assertTrue($again['success']);
+        Http::assertNothingSent();
+    }
+
+    public function test_incomplete_address_with_s10code_still_records_track_with_warning(): void
+    {
+        [$t, $batch] = $this->setup3();
+        $order = $this->flowOrder($t, $batch);
+        $item = $this->okItem(78, 'PC778BY');
+        $item['recipient_contact_widget_data']['address'] = [];
+
+        Http::fake(['*/item' => Http::response($item, 201)]);
+
+        $r = (new BelpostService($t->id))->createItem($batch, $order);
+
+        $this->assertTrue($r['success']);
+        $this->assertNotEmpty($r['address_warning']);
+        $this->assertSame('PC778BY', $order->fresh()->track_number);
+    }
+
+    public function test_response_without_s10code_deletes_created_item_and_fails(): void
+    {
+        [$t, $batch] = $this->setup3();
+        $order = $this->flowOrder($t, $batch);
+        $item = $this->okItem(79, '');
+        $item['s10code'] = null;
+
+        Http::fake([
+            '*/item/batch-delete' => Http::response('', 204),
+            '*/item' => Http::response($item, 201),
+        ]);
+
+        $r = (new BelpostService($t->id))->createItem($batch, $order);
+
         $this->assertFalse($r['success']);
-        $this->assertSame('address_mismatch', $r['error']);
-        Http::assertSent(fn ($req) => str_ends_with($req->url(), '/item/batch-delete') && $req['ids'] === [77]);
+        $this->assertSame('invalid_response', $r['error']);
+        Http::assertSent(fn ($req) => str_ends_with($req->url(), '/item/batch-delete') && $req['ids'] === [79]);
         $this->assertNull($order->fresh()->track_number);
-        $log = BelpostItemLog::first();
-        $this->assertSame(BelpostItemLog::DELETED, $log->status);
-        $this->assertSame('77', $log->belpost_item_id);
+        $this->assertSame(BelpostItemLog::DELETED, BelpostItemLog::first()->status);
     }
 
     public function test_retry_after_timeout_removes_orphan_then_creates_exactly_one_item(): void
