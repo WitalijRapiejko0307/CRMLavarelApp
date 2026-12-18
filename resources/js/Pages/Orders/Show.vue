@@ -672,6 +672,7 @@
                                 <span v-if="entry.user?.name" class="text-xs text-indigo-600 dark:text-indigo-400">· {{ entry.user.name }}</span>
                             </div>
                             <time class="text-xs text-gray-400 dark:text-gray-500">{{ formatDate(entry.created_at) }}</time>
+                            <p v-if="entry.note" class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ entry.note }}</p>
                         </li>
                     </ol>
                 </div>
